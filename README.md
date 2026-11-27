@@ -62,6 +62,17 @@ GTE_ERROR_CODE(EEPROM_CRC_FAILED, 101, WARNING, "CRC EEPROM read failed")
 
 The arguments are name, code, severity (`WARNING` or `FATAL`), and default message. The firmware defines the macro; the generator only reads these lines. Codes are 100 × (ServiceId + 1) + n, with 0 = "No error" and 1–99 for Helpers.
 
-## GitHub Actions
+## Installation
 
-The code repo's workflow holds no logic. It checks out the repo (with tags, for the version), clones this repo, installs `requirements.txt`, runs `generate_manual.py` with no arguments, and deploys `build/` to GitHub Pages. Changes to the generator take effect on the next run, with no change to the code repos. [p0004-sw-002's `.github/workflows/scpi-manual.yml`](https://github.com/M0WUT/p0004-sw-002_claude-firmware/blob/main/.github/workflows/scpi-manual.yml) is the reference copy; in the repo settings, Pages must be set to deploy from GitHub Actions.
+To publish a repo's SCPI manual to GitHub Pages on every push to `main`:
+
+* Enable GitHub Actions as the source for GitHub Pages
+1) Open the repo on GitHub
+2) Settings, Pages, Build and deployment
+3) Set Source to "GitHub Actions"
+
+* Copy the `github` folder into the code repo as `.github`, so that `scpi-manual.yml` ends up at `<top level git repo>/.github/workflows/scpi-manual.yml`. It isn't stored as `.github` here, because then the workflow would run on this repo.
+
+* Don't worry about the rest of the source code: the workflow clones this repo fresh on every run, so changes to the generator take effect without touching the code repos.
+
+The web page uses the same layout and `webpage_template/style.css` as the PCB repos' pages ([p0002-sw-001_kicad-releaser](https://github.com/M0WUT/p0002-sw-001_kicad-releaser)). `scpi.css` adds the styles for the command reference.

@@ -20,6 +20,7 @@ import datetime
 import html
 import os
 import re
+import shutil
 import subprocess
 import sys
 from dataclasses import dataclass, field
@@ -148,6 +149,13 @@ def scan(sources):
     return commands, errors, problems
 
 
+def git_rev(repo: Path) -> str:
+    try:
+        return subprocess.check_output(['git', '-C', str(repo), 'rev-parse', '--short=8', 'HEAD'], text=True, stderr=subprocess.DEVNULL).strip()
+    except Exception:
+        return ''
+
+
 def git_version(repo: Path) -> str:
     """Same scheme as sw-001's version_numbering.py: tag, else <tag>_dev<hash>, else <hash>; _dirty if modified."""
     def git(*a):
@@ -174,7 +182,7 @@ CSS = """
 @page { size: A4; margin: 18mm 16mm 18mm 16mm;
   @bottom-left { content: string(doctitle); font: 8pt 'DejaVu Sans', sans-serif; color: #777; }
   @bottom-right { content: counter(page) " / " counter(pages); font: 8pt 'DejaVu Sans', sans-serif; color: #777; } }
-:root { --accent: #b86e00; --ink: #1d1d1d; --muted: #666; --line: #ddd; --code: #f4f1ec; }
+:root { --accent: #e1970c; --ink: #1d1d1d; --muted: #666; --line: #ddd; --code: #f4f1ec; }
 body { font: 10pt/1.45 'DejaVu Sans', 'Helvetica', sans-serif; color: var(--ink); margin: 0 auto; max-width: 900px; padding: 0 16px; }
 h1 { string-set: doctitle content(); font-size: 22pt; margin: 0 0 2mm; color: var(--accent); }
 h2 { font-size: 14pt; border-bottom: 2px solid var(--accent); padding-bottom: 1mm; margin-top: 8mm; break-after: avoid; }
@@ -188,37 +196,31 @@ table { border-collapse: collapse; width: 100%; margin: 1mm 0 2mm; font-size: 9p
 th, td { text-align: left; border-bottom: 1px solid var(--line); padding: 1mm 2mm 1mm 0; vertical-align: top; }
 th { color: var(--muted); font-weight: 600; }
 .toc a { color: var(--ink); text-decoration: none; } .toc li { margin: .5mm 0; }
-.pdf-link { display: inline-block; margin: 3mm 0; padding: 2mm 4mm; background: var(--accent); color: #fff; text-decoration: none; border-radius: 3px; }
-@media print { .pdf-link { display: none; } }
 """
 
 
-def render(commands, errors, title, version, repo_url, pdf_name):
-    e = html.escape
+TEMPLATE = Path(__file__).resolve().parent / 'webpage_template'
+
+
+def reference(commands, errors, e=html.escape, h='h2', h3='h3'):
+    """The command reference shared by the web page and the PDF."""
     groups = {}
     for c in commands:  # source order: files by path, blocks as written
         groups.setdefault(c.group, []).append(c)
-    now = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
-    out = [f'<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">'
-           f'<title>{e(title)}</title><style>{CSS}</style></head><body>',
-           f'<h1>{e(title)}</h1>',
-           f'<p class="meta">Version {e(version)} · generated {now} from source comments'
-           + (f' in <a href="{e(repo_url)}">{e(repo_url)}</a>' if repo_url else '') + '</p>',
-           f'<a class="pdf-link" href="{e(pdf_name)}">Download PDF</a>',
-           '<h2>Contents</h2><ul class="toc">']
+    out = [f'<{h}>Contents</{h}><ul class="toc">']
     for g, cs in groups.items():
         out.append(f'<li><a href="#{e(slug(g))}">{e(g)}</a> ({len(cs)})</li>')
     if errors:
         out.append('<li><a href="#error-codes">Error codes</a></li>')
     out.append('</ul>')
-    out.append('<h2>Conventions</h2><p>Keywords are shown in long form; the upper-case letters are the short form '
+    out.append(f'<{h}>Conventions</{h}><p>Keywords are shown in long form; the upper-case letters are the short form '
                '(e.g. <code>SYSTem</code> may be sent as <code>SYST</code>). Commands are case-insensitive. '
                'Send one command per line, terminated with a line feed; every query returns one line terminated with a line feed. '
                'Negative error numbers are SCPI-99 standard errors; positive numbers are the instrument\'s own Error Codes.</p>')
     for g, cs in groups.items():
-        out.append(f'<h2 id="{e(slug(g))}">{e(g)}</h2>')
+        out.append(f'<{h} id="{e(slug(g))}">{e(g)}</{h}>')
         for c in cs:
-            out.append(f'<div class="cmd"><h3>{e(c.command)} <span class="form">{e(c.form)}</span></h3>')
+            out.append(f'<div class="cmd"><{h3}>{e(c.command)} <span class="form">{e(c.form)}</span></{h3}>')
             out.append(f'<p>{e(c.brief)}</p>')
             if c.details:
                 out.append(f'<p>{e(c.details)}</p>')
@@ -228,7 +230,7 @@ def render(commands, errors, title, version, repo_url, pdf_name):
                 out.append(f'<p class="meta">Short form: <code>{e(sf)}</code></p>')
             if c.params:
                 out.append('<table><tr><th>Parameter</th><th>Type</th><th>Description</th></tr>'
-                           + ''.join(f'<tr><td><code>{e(n)}</code></td><td>{e(t)}</td><td>{e(d)}</td></tr>' for n, t, d in c.params) + '</table>')
+                           + ''.join(f'<tr><td><code>{e(n)}</code></td><td>{e(t)}</td><td class="desc">{e(d)}</td></tr>' for n, t, d in c.params) + '</table>')
             if c.response:
                 out.append(f'<p><b>Response:</b> {e(c.response)}</p>')
             if c.errors:
@@ -237,21 +239,89 @@ def render(commands, errors, title, version, repo_url, pdf_name):
                 out.append(f'<p class="meta">Example: <code>{e(ex)}</code></p>')
             out.append(f'<p class="meta">Defined in {e(c.file)}:{c.line}</p></div>')
     if errors:
-        out.append('<h2 id="error-codes">Error codes</h2><table><tr><th>Code</th><th>Severity</th><th>Message</th><th>Name</th></tr>')
+        out.append(f'<{h} id="error-codes">Error codes</{h}><table><tr><th>Code</th><th>Severity</th><th>Message</th><th>Name</th></tr>')
         for x in sorted(errors, key=lambda x: x.code):
-            out.append(f'<tr><td><code>{x.code}</code></td><td>{e(x.severity.title())}</td><td>{e(x.message)}</td><td><code>{e(x.name)}</code></td></tr>')
+            out.append(f'<tr><td><code>{x.code}</code></td><td>{e(x.severity.title())}</td><td class="desc">{e(x.message)}</td><td><code>{e(x.name)}</code></td></tr>')
         out.append('</table>')
-    out.append('</body></html>')
     return '\n'.join(out)
 
 
-def default_title(root: Path) -> str:
+def render_web(commands, errors, name, blurb, version, rev, repo_url, pdf_name):
+    """index.html in the same layout and style.css as the PCB repos' pages (p0002-sw-001_kicad-releaser)."""
+    e = html.escape
+    now = datetime.datetime.now().strftime('%d. %m. %Y %H:%M')
+    revlink = f'<a href="{e(repo_url)}/tree/{e(rev)}">{e(rev)}</a>' if repo_url and rev else e(rev)
+    me = 'https://github.com/M0WUT/p0004-sw-003_scpi-manual-generator'
+    return f'''<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <link rel="stylesheet" href="style.css">
+    <link rel="stylesheet" href="scpi.css">
+    <title>{e(name)}</title>
+</head>
+<body>
+    <div class="container mx-auto px-3">
+        <div class="w-full my-3 text-sm text-right bg-gray px-3 py-1">
+            Last update: {now}{f" (git revision {revlink})" if rev else ""}
+        </div>
+
+        <h1>{e(name)}</h1>
+        {f"<p>{e(blurb)}</p>" if blurb else ""}
+
+        <h1>SCPI Commands</h1>
+        <p>Version {e(version)}</p>
+
+        <h2>Downloads</h2>
+        <div class="w-full md:w-1/3 px-4">
+            <ul>
+                <li><a href="{e(pdf_name)}">Download PDF manual</a></li>
+            </ul>
+        </div>
+
+{reference(commands, errors)}
+
+        <div class="w-full mt-16 mb-1 p-2 bg-gray text-center txt-xs rounded">
+            Generated by <a href="{me}">p0004-sw-003_scpi-manual-generator</a> from source comments
+        </div>
+    </div>
+</body>
+</html>
+'''
+
+
+def render_pdf(commands, errors, title, version, repo_url):
+    e = html.escape
+    now = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
+    return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{e(title)}</title><style>{CSS}</style></head><body>'
+            f'<h1>{e(title)}</h1>'
+            f'<p class="meta">Version {e(version)} · generated {now} from source comments'
+            + (f' in <a href="{e(repo_url)}">{e(repo_url)}</a>' if repo_url else '') + '</p>'
+            + reference(commands, errors) + '</body></html>')
+
+
+def readme_heading(root: Path):
+    """(first '# ' heading, first paragraph after it) of the repo README, as the PCB pages show it."""
     readme = root / 'README.md'
-    if readme.exists():
-        for line in readme.read_text(errors='replace').splitlines():
+    if not readme.exists():
+        return '', ''
+    name, para = '', []
+    for line in readme.read_text(errors='replace').splitlines():
+        if not name:
             if line.startswith('# '):
-                return line[2:].strip() + ' SCPI Commands'
-    return 'SCPI Command Reference'
+                name = line[2:].strip()
+            continue
+        if line.startswith('#') or (not line.strip() and para):
+            break
+        if line.strip():
+            para.append(line.strip())
+    return name, ' '.join(para)
+
+
+def default_title(root: Path) -> str:
+    name, _ = readme_heading(root)
+    return f'{name} SCPI Commands' if name else 'SCPI Command Reference'
 
 
 def default_repo_url(root: Path) -> str:
@@ -294,11 +364,14 @@ def main(argv=None):
     version = a.version or git_version(Path(a.source[0]))
     out = Path(a.out)
     out.mkdir(parents=True, exist_ok=True)
-    page = render(commands, errors, a.title, version, a.repo_url, a.pdf_name)
-    (out / 'index.html').write_text(page, encoding='utf-8')
+    name, blurb = readme_heading(root)
+    rev = git_rev(root)
+    (out / 'index.html').write_text(render_web(commands, errors, name or a.title, blurb, version, rev, a.repo_url, a.pdf_name), encoding='utf-8')
+    for f in ('style.css', 'scpi.css'):
+        shutil.copyfile(TEMPLATE / f, out / f)
     if not a.no_pdf:
         from weasyprint import HTML  # imported late so --no-pdf works without it
-        HTML(string=page, base_url=str(out)).write_pdf(out / a.pdf_name)
+        HTML(string=render_pdf(commands, errors, a.title, version, a.repo_url), base_url=str(out)).write_pdf(out / a.pdf_name)
     print(f'{len(commands)} commands, {len(errors)} error codes -> {out / "index.html"}' + ('' if a.no_pdf else f', {out / a.pdf_name}'))
     return 0
 

@@ -1,0 +1,16 @@
+/* Additions to style.css (a verbatim copy of p0002-sw-001_kicad-releaser's) for the SCPI reference. */
+.toc { margin-left: 1rem; }
+.cmd { border-left: 3px solid #e1970c; padding: 0 0 0 .75rem; margin: 1.25rem 0; }
+.cmd h3 { font-family: Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; padding-top: 0; }
+.cmd p { margin: .35rem 0; }
+code, pre code { background-color: #2a2a2a; color: #eee; border-radius: .25rem; }
+code { padding: .1rem .3rem; }
+.syntax { display: block; background-color: #2a2a2a; padding: .5rem .75rem; margin: .5rem 0; white-space: pre-wrap; overflow-x: auto;
+  font-family: Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; }
+.form { display: inline-block; font: 700 .7rem system-ui, sans-serif; text-transform: uppercase; letter-spacing: .05em; color: #121212;
+  background: #e1970c; padding: .05rem .4rem; border-radius: .25rem; vertical-align: middle; }
+.meta { color: #aaa; font-size: .875rem; }
+table { margin: .5rem 0; }
+td.desc { text-align: left; }
+td code { background-color: transparent; }
+.cmd p { text-align: left; }
