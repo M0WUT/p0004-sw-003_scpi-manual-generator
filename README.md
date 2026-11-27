@@ -59,10 +59,14 @@ Put a `/** @scpi ... */` block in any `.h`, `.hpp`, `.c` or `.cpp` file, normall
 In a Service's (or Helper's) error header:
 
 ```cpp
-GTE_ERROR_CODE(EEPROM_CRC_FAILED, 101, WARNING, "CRC EEPROM read failed")
+GTE_ERROR_CODE(kEepromCrcFailed, 101, kWarning, "CRC EEPROM read failed");
 ```
 
-The arguments are name, code, severity (`WARNING` or `FATAL`), and default message. The firmware defines the macro; the generator only reads these lines. Codes are 100 × (ServiceId + 1) + n, with 0 = "No error" and 1–99 for Helpers.
+The arguments are name, code, severity (`kWarning`/`kFatal`, or `WARNING`/`FATAL`), and default message. The firmware defines the macro; the generator only reads these lines. A definition may span lines, and the message may be split into adjacent string literals (as clang-format wraps long ones). Codes are 100 × (ServiceId + 1) + n, with 0 = "No error" and 1–99 for Helpers.
+
+## Styling
+
+`webpage_template/style.css` is a verbatim copy of the PCB repos' page style (p0002-sw-001_kicad-releaser); `scpi.css` adds the command reference. `print.css` styles the PDF.
 
 ## Installation
 

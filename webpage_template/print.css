@@ -1,0 +1,18 @@
+/* Print stylesheet for the PDF manual (WeasyPrint). */
+@page { size: A4; margin: 18mm 16mm 18mm 16mm;
+  @bottom-left { content: string(doctitle); font: 8pt 'DejaVu Sans', sans-serif; color: #777; }
+  @bottom-right { content: counter(page) " / " counter(pages); font: 8pt 'DejaVu Sans', sans-serif; color: #777; } }
+:root { --accent: #e1970c; --ink: #1d1d1d; --muted: #666; --line: #ddd; --code: #f4f1ec; }
+body { font: 10pt/1.45 'DejaVu Sans', 'Helvetica', sans-serif; color: var(--ink); margin: 0 auto; max-width: 900px; padding: 0 16px; }
+h1 { string-set: doctitle content(); font-size: 22pt; margin: 0 0 2mm; color: var(--accent); }
+h2 { font-size: 14pt; border-bottom: 2px solid var(--accent); padding-bottom: 1mm; margin-top: 8mm; break-after: avoid; }
+h3 { font: 600 11pt 'DejaVu Sans Mono', monospace; margin: 5mm 0 1mm; break-after: avoid; }
+.meta { color: var(--muted); font-size: 9pt; }
+.cmd { break-inside: avoid; border-left: 3px solid var(--line); padding-left: 3mm; margin-bottom: 4mm; }
+code, .syntax { font-family: 'DejaVu Sans Mono', monospace; font-size: 9pt; }
+.syntax { background: var(--code); padding: 1.5mm 2mm; display: block; white-space: pre-wrap; }
+.form { display: inline-block; font: 600 7.5pt 'DejaVu Sans', sans-serif; text-transform: uppercase; letter-spacing: .05em; color: #fff; background: var(--accent); padding: 0 1.5mm; border-radius: 2px; vertical-align: middle; }
+table { border-collapse: collapse; width: 100%; margin: 1mm 0 2mm; font-size: 9pt; }
+th, td { text-align: left; border-bottom: 1px solid var(--line); padding: 1mm 2mm 1mm 0; vertical-align: top; }
+th { color: var(--muted); font-weight: 600; }
+.toc a { color: var(--ink); text-decoration: none; } .toc li { margin: .5mm 0; }

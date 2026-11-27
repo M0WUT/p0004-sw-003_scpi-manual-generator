@@ -1,16 +1,21 @@
 #!/usr/bin/env python3
-"""Generate an SCPI command manual (HTML + PDF) from structured comments in source files.
+"""Generate an SCPI command manual (HTML + PDF) from structured comments in source
+files.
 
 The source code is the only source of truth: every command is documented in a
 `/** @scpi ... */` comment next to where it is registered, and every Error Code
 comes from a `GTE_ERROR_CODE(...)` definition. See README.md for the formats.
 
 Usage (run from the root of the code repo; every option has a sensible default):
-    python3 generate_manual.py [--source DIR ...] [--out build] [--title T] [--version V] [--repo-url URL]
+    python3 generate_manual.py [--source DIR ...] [--out build] [--title T] [--version
+    V] [--repo-url URL]
 
-Defaults: --source . (the current repo), --out build, title from the repo README's first heading,
-version from git (same scheme as the firmware), repo URL from GitHub Actions or the git remote.
-Writes <out>/index.html and <out>/<pdf-name>.pdf. Exits non-zero if any block is malformed.
+Defaults: --source . (the current repo), --out build, title from the repo README's first
+heading,
+version from git (same scheme as the firmware), repo URL from GitHub Actions or the git
+remote.
+Writes <out>/index.html and <out>/<pdf-name>.pdf. Exits non-zero if any block is
+malformed.
 
 All the logic lives here so that code repos' workflows stay minimal and never need
 editing when the generator changes.
@@ -26,30 +31,52 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-SOURCE_SUFFIXES = {'.h', '.hpp', '.c', '.cpp'}
+SOURCE_SUFFIXES = {".h", ".hpp", ".c", ".cpp"}
 # A block must start its line (so prose that merely mentions the syntax is ignored)
-BLOCK_RE = re.compile(r'^[ \t]*/\*\*\s*@scpi\b(.*?)\*/', re.S | re.M)
-ERROR_RE = re.compile(r'GTE_ERROR_CODE\(\s*(\w+)\s*,\s*(-?\d+)\s*,\s*(\w+)\s*,\s*"((?:[^"\\]|\\.)*)"\s*\)')
-IGNORE_FILE = '.scpi-ignore'
-SINGLE_KEYS = {'command', 'form', 'syntax', 'brief', 'response', 'group', 'since', 'details'}
-MULTI_KEYS = {'param', 'errors', 'example'}
-FORMS = {'set', 'query', 'event'}
+BLOCK_RE = re.compile(r"^[ \t]*/\*\*\s*@scpi\b(.*?)\*/", re.S | re.M)
+# GTE_ERROR_CODE(NAME, code, SEVERITY, "message") - may span lines, and the message may
+# be split into adjacent string literals (as clang-format wraps long ones). SEVERITY is
+# WARNING/FATAL or the Google-style kWarning/kFatal.
+ERROR_RE = re.compile(
+    r"GTE_ERROR_CODE\(\s*(\w+)\s*,\s*(-?\d+)\s*,\s*(\w+)\s*,"
+    r'\s*((?:"(?:[^"\\]|\\.)*"\s*)+)\)'
+)
+LITERAL_RE = re.compile(r'"((?:[^"\\]|\\.)*)"')
+SEVERITIES = {
+    "WARNING": "WARNING",
+    "kWarning": "WARNING",
+    "FATAL": "FATAL",
+    "kFatal": "FATAL",
+}
+IGNORE_FILE = ".scpi-ignore"
+SINGLE_KEYS = {
+    "command",
+    "form",
+    "syntax",
+    "brief",
+    "response",
+    "group",
+    "since",
+    "details",
+}
+MULTI_KEYS = {"param", "errors", "example"}
+FORMS = {"set", "query", "event"}
 
 
 @dataclass
 class Command:
     file: str
     line: int
-    command: str = ''
-    form: str = 'set'
-    syntax: str = ''
-    brief: str = ''
-    details: str = ''
-    response: str = ''
-    group: str = 'General'
-    since: str = ''
-    params: list = field(default_factory=list)   # (name, type, description)
-    errors: list = field(default_factory=list)   # ints
+    command: str = ""
+    form: str = "set"
+    syntax: str = ""
+    brief: str = ""
+    details: str = ""
+    response: str = ""
+    group: str = "General"
+    since: str = ""
+    params: list = field(default_factory=list)  # (name, type, description)
+    errors: list = field(default_factory=list)  # ints
     examples: list = field(default_factory=list)
 
 
@@ -63,45 +90,50 @@ class ErrorCode:
 
 
 def short_form(command: str) -> str:
-    """SCPI convention: the upper-case letters of each keyword are its short form (SYSTem -> SYST)."""
+    """SCPI convention: the upper-case letters of each keyword are its short form
+    (SYSTem -> SYST)."""
     out = []
-    for part in re.split(r'([:\s?])', command):
-        if re.fullmatch(r'\*?[A-Za-z]+\d*', part or '') and not part.startswith('*'):
-            short = ''.join(c for c in part if c.isupper() or c.isdigit())
+    for part in re.split(r"([:\s?])", command):
+        if re.fullmatch(r"\*?[A-Za-z]+\d*", part or "") and not part.startswith("*"):
+            short = "".join(c for c in part if c.isupper() or c.isdigit())
             out.append(short or part)
         else:
             out.append(part)
-    return ''.join(out)
+    return "".join(out)
 
 
 def parse_block(text: str, file: str, line: int, problems: list) -> Command:
     cmd = Command(file=file, line=line)
     for raw in text.splitlines():
-        s = raw.strip().lstrip('*').strip()
+        s = raw.strip().lstrip("*").strip()
         if not s:
             continue
-        if ':' not in s or not re.match(r'^[a-z]+\s*:', s):
+        if ":" not in s or not re.match(r"^[a-z]+\s*:", s):
             # continuation of the previous free-text key (details)
-            cmd.details = (cmd.details + ' ' + s).strip()
+            cmd.details = (cmd.details + " " + s).strip()
             continue
-        key, _, val = s.partition(':')
+        key, _, val = s.partition(":")
         key, val = key.strip(), val.strip()
         if key in SINGLE_KEYS:
             setattr(cmd, key, val)
-        elif key == 'param':
-            bits = [b.strip() for b in val.split('|')]
+        elif key == "param":
+            bits = [b.strip() for b in val.split("|")]
             if len(bits) != 3:
-                problems.append(f'{file}:{line}: param needs "name | type | description": {val}')
+                problems.append(
+                    f'{file}:{line}: param needs "name | type | description": {val}'
+                )
                 continue
             cmd.params.append(tuple(bits))
-        elif key == 'errors':
-            for e in re.split(r'[,\s]+', val):
+        elif key == "errors":
+            for e in re.split(r"[,\s]+", val):
                 if e:
                     try:
                         cmd.errors.append(int(e))
                     except ValueError:
-                        problems.append(f'{file}:{line}: error code is not a number: {e}')
-        elif key == 'example':
+                        problems.append(
+                            f"{file}:{line}: error code is not a number: {e}"
+                        )
+        elif key == "example":
             cmd.examples.append(val)
         else:
             problems.append(f'{file}:{line}: unknown key "{key}"')
@@ -110,11 +142,15 @@ def parse_block(text: str, file: str, line: int, problems: list) -> Command:
     if not cmd.brief:
         problems.append(f'{file}:{line}: {cmd.command or "?"}: missing "brief:"')
     if cmd.form not in FORMS:
-        problems.append(f'{file}:{line}: {cmd.command}: form must be one of {sorted(FORMS)}')
-    if cmd.form == 'query' and not cmd.response:
+        problems.append(
+            f"{file}:{line}: {cmd.command}: form must be one of {sorted(FORMS)}"
+        )
+    if cmd.form == "query" and not cmd.response:
         problems.append(f'{file}:{line}: {cmd.command}: queries need "response:"')
     if not cmd.syntax:
-        cmd.syntax = cmd.command + ('?' if cmd.form == 'query' and not cmd.command.endswith('?') else '')
+        cmd.syntax = cmd.command + (
+            "?" if cmd.form == "query" and not cmd.command.endswith("?") else ""
+        )
     return cmd
 
 
@@ -122,91 +158,112 @@ def scan(sources):
     commands, errors, problems = [], [], []
     for src in sources:
         root = Path(src)
-        # Folders holding a .scpi-ignore file (e.g. test-only code) are skipped, as are dot-folders.
+        # Folders holding a .scpi-ignore file (e.g. test-only code) are skipped, as are
+        # dot-folders.
         ignored = [i.parent for i in root.rglob(IGNORE_FILE)]
-        for p in sorted(root.rglob('*')):
-            if p.suffix not in SOURCE_SUFFIXES or any(part.startswith('.') for part in p.relative_to(root).parts) \
-                    or any(d in p.parents for d in ignored):
+        for p in sorted(root.rglob("*")):
+            if (
+                p.suffix not in SOURCE_SUFFIXES
+                or any(part.startswith(".") for part in p.relative_to(root).parts)
+                or any(d in p.parents for d in ignored)
+            ):
                 continue
-            text = p.read_text(errors='replace')
+            text = p.read_text(errors="replace")
             rel = str(p.relative_to(root))
             for m in BLOCK_RE.finditer(text):
-                commands.append(parse_block(m.group(1), rel, text.count('\n', 0, m.start()) + 1, problems))
+                commands.append(
+                    parse_block(
+                        m.group(1), rel, text.count("\n", 0, m.start()) + 1, problems
+                    )
+                )
             for m in ERROR_RE.finditer(text):
-                errors.append(ErrorCode(rel, m.group(1), int(m.group(2)), m.group(3), bytes(m.group(4), 'utf-8').decode('unicode_escape')))
+                message = "".join(LITERAL_RE.findall(m.group(4)))
+                severity = SEVERITIES.get(m.group(3))
+                if severity is None:
+                    problems.append(
+                        f"{rel}: {m.group(1)}: unknown severity {m.group(3)}"
+                    )
+                    continue
+                errors.append(
+                    ErrorCode(
+                        rel,
+                        m.group(1),
+                        int(m.group(2)),
+                        severity,
+                        bytes(message, "utf-8").decode("unicode_escape"),
+                    )
+                )
     seen = {}
     for c in commands:
         key = (c.command.upper(), c.form)
         if key in seen:
-            problems.append(f'{c.file}:{c.line}: {c.command} ({c.form}) is also documented at {seen[key]}')
-        seen[key] = f'{c.file}:{c.line}'
-    known = {e.code for e in errors} | set(range(-499, 0))  # negative codes are SCPI-99's
+            problems.append(
+                f"{c.file}:{c.line}: {c.command} ({c.form}) is also documented at "
+                f"{seen[key]}"
+            )
+        seen[key] = f"{c.file}:{c.line}"
+    # Negative codes are SCPI-99's.
+    known = {e.code for e in errors} | set(range(-499, 0))
     for c in commands:
         for e in c.errors:
             if e not in known:
-                problems.append(f'{c.file}:{c.line}: {c.command}: error {e} is not defined by any GTE_ERROR_CODE')
+                problems.append(
+                    f"{c.file}:{c.line}: {c.command}: error {e} is not defined by "
+                    "any GTE_ERROR_CODE"
+                )
     codes = {}
     for e in errors:
         if e.code in codes:
-            problems.append(f'{e.file}: error code {e.code} defined twice ({codes[e.code]} and {e.name})')
+            problems.append(
+                f"{e.file}: error code {e.code} defined twice "
+                f"({codes[e.code]} and {e.name})"
+            )
         codes[e.code] = e.name
     return commands, errors, problems
 
 
 def git_rev(repo: Path) -> str:
     try:
-        return subprocess.check_output(['git', '-C', str(repo), 'rev-parse', '--short=8', 'HEAD'], text=True, stderr=subprocess.DEVNULL).strip()
+        return subprocess.check_output(
+            ["git", "-C", str(repo), "rev-parse", "--short=8", "HEAD"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
     except Exception:
-        return ''
+        return ""
 
 
 def git_version(repo: Path) -> str:
-    """Same scheme as sw-001's version_numbering.py: tag, else <tag>_dev<hash>, else <hash>; _dirty if modified."""
+    """Same scheme as sw-001's version_numbering.py: tag, else <tag>_dev<hash>, else
+    <hash>; _dirty if modified."""
+
     def git(*a):
-        return subprocess.check_output(['git', '-C', str(repo), *a], text=True, stderr=subprocess.DEVNULL).strip()
+        return subprocess.check_output(
+            ["git", "-C", str(repo), *a], text=True, stderr=subprocess.DEVNULL
+        ).strip()
+
     try:
-        h = git('rev-parse', '--short', 'HEAD')
+        h = git("rev-parse", "--short", "HEAD")
     except Exception:
-        return 'unknown'
+        return "unknown"
     try:
-        tag = git('describe', '--tags', '--abbrev=0')
-        n = int(git('rev-list', '--count', f'{tag}..HEAD'))
-        v = tag if n == 0 else f'{tag}_dev{h}'
+        tag = git("describe", "--tags", "--abbrev=0")
+        n = int(git("rev-list", "--count", f"{tag}..HEAD"))
+        v = tag if n == 0 else f"{tag}_dev{h}"
     except Exception:
         v = h
     try:
-        if git('status', '--porcelain'):
-            v += '_dirty'
+        if git("status", "--porcelain"):
+            v += "_dirty"
     except Exception:
         pass
     return v
 
 
-CSS = """
-@page { size: A4; margin: 18mm 16mm 18mm 16mm;
-  @bottom-left { content: string(doctitle); font: 8pt 'DejaVu Sans', sans-serif; color: #777; }
-  @bottom-right { content: counter(page) " / " counter(pages); font: 8pt 'DejaVu Sans', sans-serif; color: #777; } }
-:root { --accent: #e1970c; --ink: #1d1d1d; --muted: #666; --line: #ddd; --code: #f4f1ec; }
-body { font: 10pt/1.45 'DejaVu Sans', 'Helvetica', sans-serif; color: var(--ink); margin: 0 auto; max-width: 900px; padding: 0 16px; }
-h1 { string-set: doctitle content(); font-size: 22pt; margin: 0 0 2mm; color: var(--accent); }
-h2 { font-size: 14pt; border-bottom: 2px solid var(--accent); padding-bottom: 1mm; margin-top: 8mm; break-after: avoid; }
-h3 { font: 600 11pt 'DejaVu Sans Mono', monospace; margin: 5mm 0 1mm; break-after: avoid; }
-.meta { color: var(--muted); font-size: 9pt; }
-.cmd { break-inside: avoid; border-left: 3px solid var(--line); padding-left: 3mm; margin-bottom: 4mm; }
-code, .syntax { font-family: 'DejaVu Sans Mono', monospace; font-size: 9pt; }
-.syntax { background: var(--code); padding: 1.5mm 2mm; display: block; white-space: pre-wrap; }
-.form { display: inline-block; font: 600 7.5pt 'DejaVu Sans', sans-serif; text-transform: uppercase; letter-spacing: .05em; color: #fff; background: var(--accent); padding: 0 1.5mm; border-radius: 2px; vertical-align: middle; }
-table { border-collapse: collapse; width: 100%; margin: 1mm 0 2mm; font-size: 9pt; }
-th, td { text-align: left; border-bottom: 1px solid var(--line); padding: 1mm 2mm 1mm 0; vertical-align: top; }
-th { color: var(--muted); font-weight: 600; }
-.toc a { color: var(--ink); text-decoration: none; } .toc li { margin: .5mm 0; }
-"""
+TEMPLATE = Path(__file__).resolve().parent / "webpage_template"
 
 
-TEMPLATE = Path(__file__).resolve().parent / 'webpage_template'
-
-
-def reference(commands, errors, e=html.escape, h='h2', h3='h3'):
+def reference(commands, errors, e=html.escape, h="h2", h3="h3"):
     """The command reference shared by the web page and the PDF."""
     groups = {}
     for c in commands:  # source order: files by path, blocks as written
@@ -216,47 +273,81 @@ def reference(commands, errors, e=html.escape, h='h2', h3='h3'):
         out.append(f'<li><a href="#{e(slug(g))}">{e(g)}</a> ({len(cs)})</li>')
     if errors:
         out.append('<li><a href="#error-codes">Error codes</a></li>')
-    out.append('</ul>')
-    out.append(f'<{h}>Conventions</{h}><p>Keywords are shown in long form; the upper-case letters are the short form '
-               '(e.g. <code>SYSTem</code> may be sent as <code>SYST</code>). Commands are case-insensitive. '
-               'Send one command per line, terminated with a line feed; every query returns one line terminated with a line feed. '
-               'Negative error numbers are SCPI-99 standard errors; positive numbers are the instrument\'s own Error Codes.</p>')
+    out.append("</ul>")
+    out.append(
+        f"<{h}>Conventions</{h}><p>Keywords are shown in long form; the upper-case "
+        "letters are the short form (e.g. <code>SYSTem</code> may be sent as "
+        "<code>SYST</code>). Commands are case-insensitive. Send one command per "
+        "line, terminated with a line feed; every query returns one line terminated "
+        "with a line feed. Negative error numbers are SCPI-99 standard errors; "
+        "positive numbers are the instrument's own Error Codes.</p>"
+    )
     for g, cs in groups.items():
         out.append(f'<{h} id="{e(slug(g))}">{e(g)}</{h}>')
         for c in cs:
-            out.append(f'<div class="cmd"><{h3}>{e(c.command)} <span class="form">{e(c.form)}</span></{h3}>')
-            out.append(f'<p>{e(c.brief)}</p>')
+            out.append(
+                f'<div class="cmd"><{h3}>{e(c.command)} '
+                f'<span class="form">{e(c.form)}</span></{h3}>'
+            )
+            out.append(f"<p>{e(c.brief)}</p>")
             if c.details:
-                out.append(f'<p>{e(c.details)}</p>')
+                out.append(f"<p>{e(c.details)}</p>")
             out.append(f'<span class="syntax">{e(c.syntax)}</span>')
             sf = short_form(c.syntax)
             if sf != c.syntax:
                 out.append(f'<p class="meta">Short form: <code>{e(sf)}</code></p>')
             if c.params:
-                out.append('<table><tr><th>Parameter</th><th>Type</th><th>Description</th></tr>'
-                           + ''.join(f'<tr><td><code>{e(n)}</code></td><td>{e(t)}</td><td class="desc">{e(d)}</td></tr>' for n, t, d in c.params) + '</table>')
+                out.append(
+                    "<table><tr><th>Parameter</th><th>Type</th>"
+                    "<th>Description</th></tr>"
+                    + "".join(
+                        f"<tr><td><code>{e(n)}</code></td><td>{e(t)}</td>"
+                        f'<td class="desc">{e(d)}</td></tr>'
+                        for n, t, d in c.params
+                    )
+                    + "</table>"
+                )
             if c.response:
-                out.append(f'<p><b>Response:</b> {e(c.response)}</p>')
+                out.append(f"<p><b>Response:</b> {e(c.response)}</p>")
             if c.errors:
-                out.append('<p><b>Errors:</b> ' + ', '.join(f'<code>{x}</code>' for x in c.errors) + '</p>')
+                out.append(
+                    "<p><b>Errors:</b> "
+                    + ", ".join(f"<code>{x}</code>" for x in c.errors)
+                    + "</p>"
+                )
             for ex in c.examples:
                 out.append(f'<p class="meta">Example: <code>{e(ex)}</code></p>')
             out.append(f'<p class="meta">Defined in {e(c.file)}:{c.line}</p></div>')
     if errors:
-        out.append(f'<{h} id="error-codes">Error codes</{h}><table><tr><th>Code</th><th>Severity</th><th>Message</th><th>Name</th></tr>')
+        out.append(
+            f'<{h} id="error-codes">Error codes</{h}><table><tr><th>Code</th>'
+            "<th>Severity</th><th>Message</th><th>Name</th></tr>"
+        )
         for x in sorted(errors, key=lambda x: x.code):
-            out.append(f'<tr><td><code>{x.code}</code></td><td>{e(x.severity.title())}</td><td class="desc">{e(x.message)}</td><td><code>{e(x.name)}</code></td></tr>')
-        out.append('</table>')
-    return '\n'.join(out)
+            out.append(
+                f"<tr><td><code>{x.code}</code></td>"
+                f"<td>{e(x.severity.title())}</td>"
+                f'<td class="desc">{e(x.message)}</td>'
+                f"<td><code>{e(x.name)}</code></td></tr>"
+            )
+        out.append("</table>")
+    return "\n".join(out)
 
 
-def render_web(commands, errors, name, blurb, version, rev, repo_url, pdf_name, report_link=False):
-    """index.html in the same layout and style.css as the PCB repos' pages (p0002-sw-001_kicad-releaser)."""
+def render_web(
+    commands, errors, name, blurb, version, rev, repo_url, pdf_name, report_link=False
+):
+    """index.html in the same layout and style.css as the PCB repos' pages
+    (p0002-sw-001_kicad-releaser)."""
     e = html.escape
-    now = datetime.datetime.now().strftime('%d. %m. %Y %H:%M')
-    revlink = f'<a href="{e(repo_url)}/tree/{e(rev)}">{e(rev)}</a>' if repo_url and rev else e(rev)
-    me = 'https://github.com/M0WUT/p0004-sw-003_scpi-manual-generator'
-    return f'''<!DOCTYPE html>
+    now = datetime.datetime.now().strftime("%d. %m. %Y %H:%M")
+    revlink = (
+        f'<a href="{e(repo_url)}/tree/{e(rev)}">{e(rev)}</a>'
+        if repo_url and rev
+        else e(rev)
+    )
+    me = "https://github.com/M0WUT/p0004-sw-003_scpi-manual-generator"
+    return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
@@ -280,33 +371,43 @@ def render_web(commands, errors, name, blurb, version, rev, repo_url, pdf_name, 
         <h2>Downloads</h2>
         <div class="w-full md:w-1/3 px-4">
             <ul>
-                <li><a href="{e(pdf_name)}">Download PDF manual</a></li>{REPORT_LI if report_link else ""}
+                <li><a href="{e(pdf_name)}">Download PDF manual</a></li>{
+                    REPORT_LI if report_link else ""}
             </ul>
         </div>
 
 {reference(commands, errors)}
 
         <div class="w-full mt-16 mb-1 p-2 bg-gray text-center txt-xs rounded">
-            Generated by <a href="{me}">p0004-sw-003_scpi-manual-generator</a> from source comments
+            Generated by <a href="{me}">p0004-sw-003_scpi-manual-generator</a>
+            from source comments
         </div>
     </div>
 </body>
 </html>
-'''
+"""
 
 
-REPORT_NAME = 'hardware_tests/REPORT.md'
-REPORT_LI = '\n                <li><a href="report.html">Latest hardware test report</a></li>'
+REPORT_NAME = "hardware_tests/REPORT.md"
+REPORT_LI = (
+    '\n                <li><a href="report.html">Latest hardware test report</a></li>'
+)
 
 
 def render_report(md_text, name, rev, repo_url):
-    """report.html: the repo's committed hardware test report, in the same page style."""
+    """report.html: the repo's committed hardware test report, in the same page
+    style."""
     import markdown  # imported late: only needed when the repo has a report
+
     e = html.escape
-    now = datetime.datetime.now().strftime('%d. %m. %Y %H:%M')
-    revlink = f'<a href="{e(repo_url)}/tree/{e(rev)}">{e(rev)}</a>' if repo_url and rev else e(rev)
-    body = markdown.markdown(md_text, extensions=['tables'])
-    return f'''<!DOCTYPE html>
+    now = datetime.datetime.now().strftime("%d. %m. %Y %H:%M")
+    revlink = (
+        f'<a href="{e(repo_url)}/tree/{e(rev)}">{e(rev)}</a>'
+        if repo_url and rev
+        else e(rev)
+    )
+    body = markdown.markdown(md_text, extensions=["tables"])
+    return f"""<!DOCTYPE html>
 <html lang="en">
 <head>
     <meta charset="UTF-8">
@@ -318,7 +419,8 @@ def render_report(md_text, name, rev, repo_url):
 <body>
     <div class="container mx-auto px-3">
         <div class="w-full my-3 text-sm text-right bg-gray px-3 py-1">
-            Last update: {now}{f" (git revision {revlink})" if rev else ""} &middot; <a href="index.html">SCPI manual</a>
+            Last update: {now}{f" (git revision {revlink})" if rev else ""}
+            &middot; <a href="index.html">SCPI manual</a>
         </div>
         <div class="report">
 {body}
@@ -326,68 +428,97 @@ def render_report(md_text, name, rev, repo_url):
     </div>
 </body>
 </html>
-'''
+"""
 
 
 def render_pdf(commands, errors, title, version, repo_url):
     e = html.escape
-    now = datetime.datetime.now(datetime.timezone.utc).strftime('%Y-%m-%d %H:%M UTC')
-    return (f'<!doctype html><html lang="en"><head><meta charset="utf-8"><title>{e(title)}</title><style>{CSS}</style></head><body>'
-            f'<h1>{e(title)}</h1>'
-            f'<p class="meta">Version {e(version)} · generated {now} from source comments'
-            + (f' in <a href="{e(repo_url)}">{e(repo_url)}</a>' if repo_url else '') + '</p>'
-            + reference(commands, errors) + '</body></html>')
+    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    css = (TEMPLATE / "print.css").read_text()
+    return (
+        '<!doctype html><html lang="en"><head><meta charset="utf-8">'
+        f"<title>{e(title)}</title><style>{css}</style></head><body>"
+        f"<h1>{e(title)}</h1>"
+        f'<p class="meta">Version {e(version)} · generated {now} from source comments'
+        + (f' in <a href="{e(repo_url)}">{e(repo_url)}</a>' if repo_url else "")
+        + "</p>"
+        + reference(commands, errors)
+        + "</body></html>"
+    )
 
 
 def readme_heading(root: Path):
-    """(first '# ' heading, first paragraph after it) of the repo README, as the PCB pages show it."""
-    readme = root / 'README.md'
+    """(first '# ' heading, first paragraph after it) of the repo README, as the PCB
+    pages show it."""
+    readme = root / "README.md"
     if not readme.exists():
-        return '', ''
-    name, para = '', []
-    for line in readme.read_text(errors='replace').splitlines():
+        return "", ""
+    name, para = "", []
+    for line in readme.read_text(errors="replace").splitlines():
         if not name:
-            if line.startswith('# '):
+            if line.startswith("# "):
                 name = line[2:].strip()
             continue
-        if line.startswith('#') or (not line.strip() and para):
+        if line.startswith("#") or (not line.strip() and para):
             break
         if line.strip():
             para.append(line.strip())
-    return name, ' '.join(para)
+    return name, " ".join(para)
 
 
 def default_title(root: Path) -> str:
     name, _ = readme_heading(root)
-    return f'{name} SCPI Commands' if name else 'SCPI Command Reference'
+    return f"{name} SCPI Commands" if name else "SCPI Command Reference"
 
 
 def default_repo_url(root: Path) -> str:
-    if os.environ.get('GITHUB_REPOSITORY'):
-        return f"{os.environ.get('GITHUB_SERVER_URL', 'https://github.com')}/{os.environ['GITHUB_REPOSITORY']}"
+    if os.environ.get("GITHUB_REPOSITORY"):
+        server = os.environ.get("GITHUB_SERVER_URL", "https://github.com")
+        return f"{server}/{os.environ['GITHUB_REPOSITORY']}"
     try:
-        url = subprocess.check_output(['git', '-C', str(root), 'remote', 'get-url', 'origin'], text=True, stderr=subprocess.DEVNULL).strip()
-        return re.sub(r'\.git$', '', re.sub(r'^git@github\.com:', 'https://github.com/', url))
+        url = subprocess.check_output(
+            ["git", "-C", str(root), "remote", "get-url", "origin"],
+            text=True,
+            stderr=subprocess.DEVNULL,
+        ).strip()
+        return re.sub(
+            r"\.git$", "", re.sub(r"^git@github\.com:", "https://github.com/", url)
+        )
     except Exception:
-        return ''
+        return ""
 
 
 def slug(s):
-    return re.sub(r'[^a-z0-9]+', '-', s.lower()).strip('-')
+    return re.sub(r"[^a-z0-9]+", "-", s.lower()).strip("-")
 
 
 def main(argv=None):
-    ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    ap.add_argument('--source', action='append', default=None, help='directory to scan (repeatable); default: current directory')
-    ap.add_argument('--out', default='build', help='output directory (default: build)')
-    ap.add_argument('--title', default=None, help='default: "<README first heading> SCPI Commands"')
-    ap.add_argument('--version', default=None, help='defaults to the git version of the first --source')
-    ap.add_argument('--repo-url', default='')
-    ap.add_argument('--pdf-name', default='scpi-manual.pdf')
-    ap.add_argument('--no-pdf', action='store_true', help='HTML only (no WeasyPrint needed)')
+    ap = argparse.ArgumentParser(
+        description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
+    )
+    ap.add_argument(
+        "--source",
+        action="append",
+        default=None,
+        help="directory to scan (repeatable); default: current directory",
+    )
+    ap.add_argument("--out", default="build", help="output directory (default: build)")
+    ap.add_argument(
+        "--title", default=None, help='default: "<README first heading> SCPI Commands"'
+    )
+    ap.add_argument(
+        "--version",
+        default=None,
+        help="defaults to the git version of the first --source",
+    )
+    ap.add_argument("--repo-url", default="")
+    ap.add_argument("--pdf-name", default="scpi-manual.pdf")
+    ap.add_argument(
+        "--no-pdf", action="store_true", help="HTML only (no WeasyPrint needed)"
+    )
     a = ap.parse_args(argv)
 
-    a.source = a.source or ['.']
+    a.source = a.source or ["."]
     root = Path(a.source[0])
     if a.title is None:
         a.title = default_title(root)
@@ -395,9 +526,13 @@ def main(argv=None):
         a.repo_url = default_repo_url(root)
     commands, errors, problems = scan(a.source)
     for p in problems:
-        print('ERROR:', p, file=sys.stderr)
+        print("ERROR:", p, file=sys.stderr)
     if problems:
-        print(f'{len(problems)} problem(s) in SCPI documentation comments; fix them in the source.', file=sys.stderr)
+        print(
+            f"{len(problems)} problem(s) in SCPI documentation comments; "
+            "fix them in the source.",
+            file=sys.stderr,
+        )
         return 1
     version = a.version or git_version(Path(a.source[0]))
     out = Path(a.out)
@@ -406,18 +541,41 @@ def main(argv=None):
     rev = git_rev(root)
     report = root / REPORT_NAME
     if report.exists():
-        (out / 'report.html').write_text(render_report(report.read_text(errors='replace'), name or a.title, rev, a.repo_url),
-                                         encoding='utf-8')
-    (out / 'index.html').write_text(render_web(commands, errors, name or a.title, blurb, version, rev, a.repo_url, a.pdf_name,
-                                               report_link=report.exists()), encoding='utf-8')
-    for f in ('style.css', 'scpi.css'):
+        (out / "report.html").write_text(
+            render_report(
+                report.read_text(errors="replace"), name or a.title, rev, a.repo_url
+            ),
+            encoding="utf-8",
+        )
+    (out / "index.html").write_text(
+        render_web(
+            commands,
+            errors,
+            name or a.title,
+            blurb,
+            version,
+            rev,
+            a.repo_url,
+            a.pdf_name,
+            report_link=report.exists(),
+        ),
+        encoding="utf-8",
+    )
+    for f in ("style.css", "scpi.css"):
         shutil.copyfile(TEMPLATE / f, out / f)
     if not a.no_pdf:
         from weasyprint import HTML  # imported late so --no-pdf works without it
-        HTML(string=render_pdf(commands, errors, a.title, version, a.repo_url), base_url=str(out)).write_pdf(out / a.pdf_name)
-    print(f'{len(commands)} commands, {len(errors)} error codes -> {out / "index.html"}' + ('' if a.no_pdf else f', {out / a.pdf_name}'))
+
+        HTML(
+            string=render_pdf(commands, errors, a.title, version, a.repo_url),
+            base_url=str(out),
+        ).write_pdf(out / a.pdf_name)
+    print(
+        f'{len(commands)} commands, {len(errors)} error codes -> {out / "index.html"}'
+        + ("" if a.no_pdf else f", {out / a.pdf_name}")
+    )
     return 0
 
 
-if __name__ == '__main__':
+if __name__ == "__main__":
     sys.exit(main())

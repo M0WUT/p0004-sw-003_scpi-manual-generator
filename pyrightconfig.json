@@ -1,0 +1,6 @@
+{
+  "typeCheckingMode": "standard",
+  "include": ["generate_manual.py"],
+  "venvPath": ".",
+  "venv": ".venv"
+}
