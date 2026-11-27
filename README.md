@@ -17,6 +17,8 @@ Every argument is optional. By default it scans the current folder (`--source`),
 
 This writes `build/index.html` and `build/scpi-manual.pdf`. Pass `--source` more than once to scan several folders. `--no-pdf` produces HTML only, without WeasyPrint. The version defaults to the git version of the first `--source`, using the same scheme as the firmware: tag, `tag_dev<hash>`, or `<hash>`, plus `_dirty` if there are uncommitted changes.
 
+Folders containing a `.scpi-ignore` file (for example test-only code) are not scanned, nor are dot-folders.
+
 **The generator fails (non-zero exit) on any malformed block, duplicate command, duplicate Error Code, or reference to an Error Code that isn't defined**, so mistakes break the CI build rather than producing a wrong manual.
 
 ## Documenting a command

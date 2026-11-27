@@ -30,6 +30,7 @@ SOURCE_SUFFIXES = {'.h', '.hpp', '.c', '.cpp'}
 # A block must start its line (so prose that merely mentions the syntax is ignored)
 BLOCK_RE = re.compile(r'^[ \t]*/\*\*\s*@scpi\b(.*?)\*/', re.S | re.M)
 ERROR_RE = re.compile(r'GTE_ERROR_CODE\(\s*(\w+)\s*,\s*(-?\d+)\s*,\s*(\w+)\s*,\s*"((?:[^"\\]|\\.)*)"\s*\)')
+IGNORE_FILE = '.scpi-ignore'
 SINGLE_KEYS = {'command', 'form', 'syntax', 'brief', 'response', 'group', 'since', 'details'}
 MULTI_KEYS = {'param', 'errors', 'example'}
 FORMS = {'set', 'query', 'event'}
@@ -121,8 +122,11 @@ def scan(sources):
     commands, errors, problems = [], [], []
     for src in sources:
         root = Path(src)
+        # Folders holding a .scpi-ignore file (e.g. test-only code) are skipped, as are dot-folders.
+        ignored = [i.parent for i in root.rglob(IGNORE_FILE)]
         for p in sorted(root.rglob('*')):
-            if p.suffix not in SOURCE_SUFFIXES or any(part.startswith('.') for part in p.relative_to(root).parts):
+            if p.suffix not in SOURCE_SUFFIXES or any(part.startswith('.') for part in p.relative_to(root).parts) \
+                    or any(d in p.parents for d in ignored):
                 continue
             text = p.read_text(errors='replace')
             rel = str(p.relative_to(root))
