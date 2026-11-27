@@ -1,18 +1,136 @@
-/* Print stylesheet for the PDF manual (WeasyPrint). */
-@page { size: A4; margin: 18mm 16mm 18mm 16mm;
-  @bottom-left { content: string(doctitle); font: 8pt 'DejaVu Sans', sans-serif; color: #777; }
-  @bottom-right { content: counter(page) " / " counter(pages); font: 8pt 'DejaVu Sans', sans-serif; color: #777; } }
-:root { --accent: #e1970c; --ink: #1d1d1d; --muted: #666; --line: #ddd; --code: #f4f1ec; }
-body { font: 10pt/1.45 'DejaVu Sans', 'Helvetica', sans-serif; color: var(--ink); margin: 0 auto; max-width: 900px; padding: 0 16px; }
-h1 { string-set: doctitle content(); font-size: 22pt; margin: 0 0 2mm; color: var(--accent); }
-h2 { font-size: 14pt; border-bottom: 2px solid var(--accent); padding-bottom: 1mm; margin-top: 8mm; break-after: avoid; }
-h3 { font: 600 11pt 'DejaVu Sans Mono', monospace; margin: 5mm 0 1mm; break-after: avoid; }
-.meta { color: var(--muted); font-size: 9pt; }
-.cmd { break-inside: avoid; border-left: 3px solid var(--line); padding-left: 3mm; margin-bottom: 4mm; }
-code, .syntax { font-family: 'DejaVu Sans Mono', monospace; font-size: 9pt; }
-.syntax { background: var(--code); padding: 1.5mm 2mm; display: block; white-space: pre-wrap; }
-.form { display: inline-block; font: 600 7.5pt 'DejaVu Sans', sans-serif; text-transform: uppercase; letter-spacing: .05em; color: #fff; background: var(--accent); padding: 0 1.5mm; border-radius: 2px; vertical-align: middle; }
-table { border-collapse: collapse; width: 100%; margin: 1mm 0 2mm; font-size: 9pt; }
-th, td { text-align: left; border-bottom: 1px solid var(--line); padding: 1mm 2mm 1mm 0; vertical-align: top; }
-th { color: var(--muted); font-weight: 600; }
-.toc a { color: var(--ink); text-decoration: none; } .toc li { margin: .5mm 0; }
+/* Print stylesheet for the PDF manual (WeasyPrint).
+   Layout after the R&S SCPI Programmers Manuals; colours are M0WUT's (orange accent). */
+:root {
+  --accent: #e1970c;
+  --ink: #1d1d1d;
+  --muted: #6b6b6b;
+  --bar: #c9c9c9;
+  --rule: #b5b5b5;
+  --hang: 16mm;   /* section numbers hang in this gutter; text starts after it */
+  --label: 38mm;  /* width of the "Parameters:" / "Usage:" label column */
+  --sans: 'Liberation Sans', Arial, Helvetica, 'DejaVu Sans', sans-serif;
+  --narrow: 'Liberation Sans Narrow', 'Arial Narrow', 'DejaVu Sans Condensed', var(--sans);
+}
+
+@page {
+  size: A4;
+  margin: 26mm 18mm 24mm 18mm;
+  @top-left {
+    width: 50%;
+    content: string(product); font: bold 9pt var(--sans); color: var(--ink);
+    background: var(--bar); border-bottom: 1.4mm solid var(--accent);
+    height: 6mm; margin-top: 12mm; padding: 0 2mm; vertical-align: middle;
+  }
+  @top-right {
+    width: 50%;
+    content: string(chapter); text-align: right; font: bold 9pt var(--sans); color: var(--ink);
+    background: var(--bar); border-bottom: 1.4mm solid var(--accent);
+    height: 6mm; margin-top: 12mm; padding: 0 2mm; vertical-align: middle;
+  }
+  @bottom-left {
+    width: 50%;
+    content: "SCPI Programmers Manual"; font: 9pt var(--sans); color: var(--ink);
+    background: var(--bar); border-top: 1.4mm solid var(--accent);
+    height: 6mm; margin-bottom: 10mm; padding: 0 2mm; vertical-align: middle;
+  }
+  @bottom-right {
+    width: 50%;
+    content: counter(page); text-align: right; font: bold 9pt var(--sans); color: var(--ink);
+    background: var(--bar); border-top: 1.4mm solid var(--accent);
+    height: 6mm; margin-bottom: 10mm; padding: 0 2mm; vertical-align: middle;
+  }
+}
+@page cover {
+  margin: 0;
+  @top-left { content: none; } @top-right { content: none; }
+  @bottom-left { content: none; } @bottom-right { content: none; }
+}
+
+html { font: 9.5pt/1.5 var(--sans); color: var(--ink); }
+body { margin: 0; }
+a { color: inherit; text-decoration: none; }
+b { font-weight: bold; }
+p { margin: 0 0 2.5mm var(--hang); }
+
+/* ---- cover ---- */
+.cover { page: cover; height: 297mm; position: relative; break-after: page; }
+.cover .product {
+  string-set: product content(text);
+  font: 30pt/1.15 var(--narrow); color: var(--accent); padding: 22mm 18mm 0;
+}
+.cover .doctype { font: 30pt/1.15 var(--narrow); color: var(--ink); padding: 0 18mm; }
+.cover .band {
+  position: absolute; left: 0; right: 0; bottom: 0; height: 78mm;
+  background: var(--bar); border-top: 2mm solid var(--accent);
+}
+.cover .brand {
+  position: absolute; left: 18mm; bottom: 16mm;
+  font: bold 26pt var(--sans); letter-spacing: .04em; color: var(--ink);
+}
+.cover .facts {
+  position: absolute; right: 18mm; bottom: 16mm; text-align: right;
+  font: 10pt/1.6 var(--sans); color: var(--ink);
+}
+.cover .facts div:first-child { color: var(--accent); font-weight: bold; }
+
+/* ---- headings: numbers hang in the gutter, as in R&S manuals ---- */
+.chapter, .contents { break-before: page; }
+h1 {
+  string-set: chapter attr(data-title);
+  font: 24pt/1.2 var(--narrow); color: var(--accent);
+  margin: 4mm 0 6mm; break-after: avoid;
+}
+h1 .num { display: inline-block; width: var(--hang); }
+h1.plain { padding-left: var(--hang); }
+.subtitle { font-weight: bold; margin-top: -5mm; margin-bottom: 6mm; }
+h2 {
+  font: bold 10pt var(--sans); color: var(--accent);
+  margin: 9mm 0 3mm; break-after: avoid;
+}
+h2 .num { display: inline-block; width: var(--hang); }
+
+/* ---- contents and command lists: dot leaders to page numbers ---- */
+ul.toc, ul.cmd-list { list-style: none; margin: 0 0 4mm var(--hang); padding: 0; }
+ul.toc { margin-left: 0; }
+ul.toc li { margin: 0; }
+ul.toc li.l1 { margin-top: 3mm; }
+ul.toc li.l1:first-child { margin-top: 0; }
+ul.toc .num { display: inline-block; width: calc(var(--hang) - 4mm); margin-right: 4mm; text-align: right; }
+ul.toc a::after, ul.cmd-list a::after {
+  content: leader('.') target-counter(attr(href), page);
+  color: var(--ink);
+}
+ul.cmd-list a { color: var(--accent); }
+ul.cmd-list.alpha { margin-bottom: 5mm; }
+a.chref { color: var(--accent); }
+a.xref { color: var(--accent); }
+a.xref::after { content: " (page " target-counter(attr(href), page) ")"; color: var(--ink); }
+
+/* ---- one command ---- */
+.cmd {
+  margin: 6mm 0 0 var(--hang); padding-top: 1.5mm;
+  border-top: .7mm solid var(--rule); break-inside: avoid;
+}
+.cmd p { margin-left: 0; }
+.cmd-head { font: bold 9.5pt var(--sans); margin: 0 0 .5mm; break-after: avoid; }
+.cmd .brief { margin-bottom: 2.5mm; }
+table.fields { border-collapse: collapse; width: 100%; margin: 1mm 0 1mm; }
+table.fields th, table.fields td { padding: 0 0 2mm; vertical-align: top; text-align: left; }
+table.fields th { width: var(--label); font-weight: bold; }
+table.fields th[colspan] { padding-bottom: .5mm; }
+table.fields td.param { width: var(--label); }
+.type { display: block; color: var(--muted); }
+.example { margin-bottom: 2mm; break-inside: avoid; }
+.example:last-child { margin-bottom: 0; }
+.example span { display: block; }
+.ex-cmd { font-weight: bold; }
+.ex-text { color: var(--muted); }
+.source { color: var(--muted); font-size: 7.5pt; margin: 0; }
+
+/* ---- error codes ---- */
+table.errors { border-collapse: collapse; width: calc(100% - var(--hang)); margin-left: var(--hang); }
+table.errors thead { display: table-header-group; }
+table.errors th { background: var(--bar); text-align: left; font-weight: bold; padding: 1mm 2mm; border-bottom: .7mm solid var(--accent); }
+table.errors td { padding: 1mm 2mm; border-bottom: .2mm solid var(--rule); vertical-align: top; }
+table.errors tr { break-inside: avoid; }
+table.errors td.name { font-size: 8pt; color: var(--muted); }

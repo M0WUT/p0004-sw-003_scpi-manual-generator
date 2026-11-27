@@ -37,7 +37,7 @@ Put a `/** @scpi ... */` block in any `.h`, `.hpp`, `.c` or `.cpp` file, normall
  * param: value | number, boolean or string | New value; MIN, MAX or DEF where the parameter has them
  * errors: -224, -221
  * group: Generic settings
- * example: SYST:GTE:PAR "Thermal","warn",62.5
+ * example: SYST:GTE:PAR "CORE","logLevel",DEBUG | Sets the CORE Service's Log level to DEBUG.
  */
 ```
 
@@ -52,7 +52,7 @@ Put a `/** @scpi ... */` block in any `.h`, `.hpp`, `.c` or `.cpp` file, normall
 | `response` | queries only | What a query returns. |
 | `errors` | no | Comma-separated Error Codes. Negative codes are SCPI-99's; positive codes must be defined by a `GTE_ERROR_CODE`. |
 | `group` | no (default `General`) | Section heading in the manual. |
-| `example` | repeatable | An example command line. |
+| `example` | repeatable | A worked example with real values: `command \| explanation`, or for a query (the command contains `?`) `query \| response \| explanation`. The explanation says what is being set, or what the response means. |
 
 ## Defining an Error Code
 
@@ -66,7 +66,7 @@ The arguments are name, code, severity (`kWarning`/`kFatal`, or `WARNING`/`FATAL
 
 ## Styling
 
-`webpage_template/style.css` is a verbatim copy of the PCB repos' page style (p0002-sw-001_kicad-releaser); `scpi.css` adds the command reference. `print.css` styles the PDF.
+`webpage_template/style.css` is a verbatim copy of the PCB repos' page style (p0002-sw-001_kicad-releaser); `scpi.css` adds the command reference. `print.css` styles the PDF, laid out like the Rohde & Schwarz SCPI Programmers Manuals (cover, contents with page numbers, numbered chapters, running header and footer, ruled command entries with hanging *Parameters / Return values / Usage* labels, and an alphabetical list of commands) in the M0WUT colours. The web page uses the same command layout.
 
 ## Installation
 

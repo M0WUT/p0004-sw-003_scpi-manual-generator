@@ -20,6 +20,7 @@ malformed.
 All the logic lives here so that code repos' workflows stay minimal and never need
 editing when the generator changes.
 """
+
 import argparse
 import datetime
 import html
@@ -77,7 +78,7 @@ class Command:
     since: str = ""
     params: list = field(default_factory=list)  # (name, type, description)
     errors: list = field(default_factory=list)  # ints
-    examples: list = field(default_factory=list)
+    examples: list = field(default_factory=list)  # (command, [response,] text)
 
 
 @dataclass
@@ -87,19 +88,6 @@ class ErrorCode:
     code: int
     severity: str
     message: str
-
-
-def short_form(command: str) -> str:
-    """SCPI convention: the upper-case letters of each keyword are its short form
-    (SYSTem -> SYST)."""
-    out = []
-    for part in re.split(r"([:\s?])", command):
-        if re.fullmatch(r"\*?[A-Za-z]+\d*", part or "") and not part.startswith("*"):
-            short = "".join(c for c in part if c.isupper() or c.isdigit())
-            out.append(short or part)
-        else:
-            out.append(part)
-    return "".join(out)
 
 
 def parse_block(text: str, file: str, line: int, problems: list) -> Command:
@@ -134,7 +122,19 @@ def parse_block(text: str, file: str, line: int, problems: list) -> Command:
                             f"{file}:{line}: error code is not a number: {e}"
                         )
         elif key == "example":
-            cmd.examples.append(val)
+            # "<command> | <explanation>", or for a query
+            # "<query> | <response> | <explanation>"
+            bits = tuple(b.strip() for b in val.split("|"))
+            want = 3 if "?" in bits[0] else 2
+            if len(bits) != want or not all(bits):
+                shape = (
+                    "query | response | explanation"
+                    if want == 3
+                    else "command | explanation"
+                )
+                problems.append(f'{file}:{line}: example needs "{shape}": {val}')
+                continue
+            cmd.examples.append(bits)
         else:
             problems.append(f'{file}:{line}: unknown key "{key}"')
     if not cmd.command:
@@ -263,74 +263,122 @@ def git_version(repo: Path) -> str:
 TEMPLATE = Path(__file__).resolve().parent / "webpage_template"
 
 
-def reference(commands, errors, e=html.escape, h="h2", h3="h3"):
-    """The command reference shared by the web page and the PDF."""
+CONVENTIONS = (
+    "Keywords are shown in long form; the upper-case letters are the short form "
+    "(e.g. <b>SYSTem</b> may be sent as <b>SYST</b>). Commands are "
+    "case-insensitive. Send one command per line, terminated with a line feed; "
+    "every query returns one line terminated with a line feed. Negative error "
+    "numbers are SCPI-99 standard errors; positive numbers are the instrument's "
+    "own Error Codes."
+)
+USAGE = {"set": "Setting only", "query": "Query only", "event": "Event"}
+
+
+def cmd_id(c: Command) -> str:
+    return "cmd-" + slug(c.command.replace("*", "star-")) + "-" + c.form
+
+
+def group_commands(commands):
     groups = {}
     for c in commands:  # source order: files by path, blocks as written
         groups.setdefault(c.group, []).append(c)
-    out = [f'<{h}>Contents</{h}><ul class="toc">']
+    return groups
+
+
+def command_block(c: Command, by_key: dict, codes: set, e=html.escape) -> str:
+    """One command in the R&S layout: a ruled header (the full syntax), the
+    description, then hanging labels (Parameters, Return values, Example, Usage)."""
+    rows = []
+
+    def row(label, value):
+        rows.append(f"<tr><th>{label}</th><td>{value}</td></tr>")
+
+    if c.params:
+        rows.append('<tr><th colspan="2">Parameters:</th></tr>')
+        for n, t, d in c.params:
+            rows.append(
+                f'<tr><td class="param">&lt;{e(n)}&gt;</td><td>{e(d)}'
+                f'<span class="type">Type: {e(t)}</span></td></tr>'
+            )
+    if c.response:
+        row("Return values:", e(c.response))
+    if c.examples:
+        row(
+            "Example:",
+            "".join(
+                f'<div class="example"><span class="ex-cmd">{e(x[0])}</span>'
+                + (
+                    f'<span class="ex-resp">Response: {e(x[1])}</span>'
+                    if len(x) == 3
+                    else ""
+                )
+                + f'<span class="ex-text">{e(x[-1])}</span></div>'
+                for x in c.examples
+            ),
+        )
+    if c.errors:
+        row(
+            "Errors:",
+            ", ".join(
+                f'<a href="#err-{x}">{x}</a>' if x in codes else str(x)
+                for x in c.errors
+            ),
+        )
+    other = {"set": "query", "query": "set"}.get(c.form, "")
+    twin = by_key.get((c.command.upper(), other))
+    if twin:
+        usage = (
+            ("Setting" if c.form == "set" else "Query")
+            + f'; see also <a class="xref" href="#{cmd_id(twin)}">'
+            + f"{e(twin.syntax)}</a>"
+        )
+    else:
+        usage = USAGE[c.form]
+    row("Usage:", usage)
+    out = [
+        f'<div class="cmd" id="{cmd_id(c)}">',
+        f'<h3 class="cmd-head">{e(c.syntax)}</h3>',
+        f'<p class="brief">{e(c.brief)}</p>',
+    ]
+    if c.details:
+        out.append(f"<p>{e(c.details)}</p>")
+    out.append(f'<table class="fields">{"".join(rows)}</table>')
+    out.append(f'<p class="source">Defined in {e(c.file)}:{c.line}</p></div>')
+    return "\n".join(out)
+
+
+def error_table(errors, e=html.escape) -> str:
+    out = [
+        '<table class="errors"><thead><tr><th>Code</th><th>Severity</th>'
+        "<th>Message</th><th>Name</th></tr></thead><tbody>"
+    ]
+    for x in sorted(errors, key=lambda x: x.code):
+        out.append(
+            f'<tr id="err-{x.code}"><td>{x.code}</td>'
+            f"<td>{e(x.severity.title())}</td><td>{e(x.message)}</td>"
+            f'<td class="name">{e(x.name)}</td></tr>'
+        )
+    out.append("</tbody></table>")
+    return "\n".join(out)
+
+
+def reference(commands, errors, e=html.escape):
+    """The command reference for the web page."""
+    groups = group_commands(commands)
+    by_key = {(c.command.upper(), c.form): c for c in commands}
+    codes = {x.code for x in errors}
+    out = ['<h2>Contents</h2><ul class="toc">']
     for g, cs in groups.items():
         out.append(f'<li><a href="#{e(slug(g))}">{e(g)}</a> ({len(cs)})</li>')
     if errors:
         out.append('<li><a href="#error-codes">Error codes</a></li>')
     out.append("</ul>")
-    out.append(
-        f"<{h}>Conventions</{h}><p>Keywords are shown in long form; the upper-case "
-        "letters are the short form (e.g. <code>SYSTem</code> may be sent as "
-        "<code>SYST</code>). Commands are case-insensitive. Send one command per "
-        "line, terminated with a line feed; every query returns one line terminated "
-        "with a line feed. Negative error numbers are SCPI-99 standard errors; "
-        "positive numbers are the instrument's own Error Codes.</p>"
-    )
+    out.append(f"<h2>Conventions</h2><p>{CONVENTIONS}</p>")
     for g, cs in groups.items():
-        out.append(f'<{h} id="{e(slug(g))}">{e(g)}</{h}>')
-        for c in cs:
-            out.append(
-                f'<div class="cmd"><{h3}>{e(c.command)} '
-                f'<span class="form">{e(c.form)}</span></{h3}>'
-            )
-            out.append(f"<p>{e(c.brief)}</p>")
-            if c.details:
-                out.append(f"<p>{e(c.details)}</p>")
-            out.append(f'<span class="syntax">{e(c.syntax)}</span>')
-            sf = short_form(c.syntax)
-            if sf != c.syntax:
-                out.append(f'<p class="meta">Short form: <code>{e(sf)}</code></p>')
-            if c.params:
-                out.append(
-                    "<table><tr><th>Parameter</th><th>Type</th>"
-                    "<th>Description</th></tr>"
-                    + "".join(
-                        f"<tr><td><code>{e(n)}</code></td><td>{e(t)}</td>"
-                        f'<td class="desc">{e(d)}</td></tr>'
-                        for n, t, d in c.params
-                    )
-                    + "</table>"
-                )
-            if c.response:
-                out.append(f"<p><b>Response:</b> {e(c.response)}</p>")
-            if c.errors:
-                out.append(
-                    "<p><b>Errors:</b> "
-                    + ", ".join(f"<code>{x}</code>" for x in c.errors)
-                    + "</p>"
-                )
-            for ex in c.examples:
-                out.append(f'<p class="meta">Example: <code>{e(ex)}</code></p>')
-            out.append(f'<p class="meta">Defined in {e(c.file)}:{c.line}</p></div>')
+        out.append(f'<h2 id="{e(slug(g))}">{e(g)}</h2>')
+        out.extend(command_block(c, by_key, codes) for c in cs)
     if errors:
-        out.append(
-            f'<{h} id="error-codes">Error codes</{h}><table><tr><th>Code</th>'
-            "<th>Severity</th><th>Message</th><th>Name</th></tr>"
-        )
-        for x in sorted(errors, key=lambda x: x.code):
-            out.append(
-                f"<tr><td><code>{x.code}</code></td>"
-                f"<td>{e(x.severity.title())}</td>"
-                f'<td class="desc">{e(x.message)}</td>'
-                f"<td><code>{e(x.name)}</code></td></tr>"
-            )
-        out.append("</table>")
+        out.append('<h2 id="error-codes">Error codes</h2>' + error_table(errors))
     return "\n".join(out)
 
 
@@ -431,18 +479,112 @@ def render_report(md_text, name, rev, repo_url):
 """
 
 
-def render_pdf(commands, errors, title, version, repo_url):
+def render_pdf(commands, errors, title, version, repo_url, product=""):
+    """The PDF manual, laid out like an R&S SCPI Programmers Manual: cover,
+    contents, numbered chapters with running header and footer, the command
+    reference by group, Error Codes, and an alphabetical list of commands."""
     e = html.escape
-    now = datetime.datetime.now(datetime.timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    product = product or title
+    today = datetime.datetime.now(datetime.timezone.utc).strftime("%d %B %Y")
     css = (TEMPLATE / "print.css").read_text()
+    groups = group_commands(commands)
+    by_key = {(c.command.upper(), c.form): c for c in commands}
+    codes = {x.code for x in errors}
+
+    chapters = [
+        ("ch-conventions", "Conventions"),
+        ("ch-reference", "Command Reference"),
+    ]
+    if errors:
+        chapters.append(("ch-errors", "Error Codes"))
+    chapters.append(("ch-list", "List of Commands"))
+    num = {cid: str(i) for i, (cid, _) in enumerate(chapters, 1)}
+
+    def h1(cid, text, sub=""):
+        return (
+            f'<h1 id="{cid}" data-title="{e(text)}"><span class="num">{num[cid]}'
+            f"</span>{e(text)}</h1>" + (f'<p class="subtitle">{sub}</p>' if sub else "")
+        )
+
+    def toc_li(level, href, number, text):
+        return (
+            f'<li class="l{level}"><a href="#{href}"><span class="num">{number}</span>'
+            f"{e(text)}</a></li>"
+        )
+
+    def cmd_list(cs):
+        return (
+            '<ul class="cmd-list">'
+            + "".join(f'<li><a href="#{cmd_id(c)}">{e(c.syntax)}</a></li>' for c in cs)
+            + "</ul>"
+        )
+
+    gnum = {g: f'{num["ch-reference"]}.{i}' for i, g in enumerate(groups, 1)}
+    toc = ['<ul class="toc">']
+    for cid, text in chapters:
+        toc.append(toc_li(1, cid, num[cid], text))
+        if cid == "ch-reference":
+            toc.extend(toc_li(2, "grp-" + slug(g), gnum[g], g) for g in groups)
+    toc.append("</ul>")
+
+    body = [
+        '<section class="cover">',
+        f'<div class="product">{e(product)}</div>',
+        '<div class="doctype">SCPI Programmers Manual</div>',
+        '<div class="band"><div class="brand">M0WUT</div><div class="facts">',
+        f"<div>SCPI Programmers Manual</div><div>Version {e(version)}</div>",
+        f"<div>{today}</div></div></div></section>",
+        '<section class="contents"><h1 class="plain" data-title="Contents">'
+        "Contents</h1>" + "".join(toc) + "</section>",
+        '<section class="chapter">' + h1("ch-conventions", "Conventions"),
+        f"<p>{CONVENTIONS}</p>",
+        "<p>This manual is generated from the documentation comments in the "
+        f"firmware source, version {e(version)}"
+        + (f', <a href="{e(repo_url)}">{e(repo_url)}</a>' if repo_url else "")
+        + ". Each command shows where it is defined.</p></section>",
+        '<section class="chapter">' + h1("ch-reference", "Command Reference"),
+        "<p>This chapter describes every remote command, grouped by function. "
+        'Chapter <a class="chref" href="#ch-list">'
+        f'{num["ch-list"]}</a> lists them in alphabetical order.</p>',
+    ]
+    for g, cs in groups.items():
+        body.append(
+            f'<h2 id="grp-{slug(g)}"><span class="num">{gnum[g]}</span>{e(g)}</h2>'
+            "<p>Available commands:</p>" + cmd_list(cs)
+        )
+        body.extend(command_block(c, by_key, codes) for c in cs)
+    body.append("</section>")
+    if errors:
+        body.append(
+            '<section class="chapter">'
+            + h1("ch-errors", "Error Codes")
+            + "<p>Error Codes are reported in the SCPI error queue (read with "
+            "<b>SYSTem:ERRor?</b>). Negative numbers are the SCPI-99 standard "
+            "errors; the instrument's own codes are listed below.</p>"
+            + error_table(errors)
+            + "</section>"
+        )
+    alpha = sorted(commands, key=lambda c: (c.syntax.lstrip("*").upper(), c.form))
+    lists, letter = [], None
+    for c in alpha:
+        first = c.syntax.lstrip("*")[:1].upper()
+        if first != letter:
+            if letter is not None:
+                lists.append("</ul>")
+            lists.append('<ul class="cmd-list alpha">')
+            letter = first
+        lists.append(f'<li><a href="#{cmd_id(c)}">{e(c.syntax)}</a></li>')
+    lists.append("</ul>")
+    body.append(
+        '<section class="chapter">'
+        + h1("ch-list", "List of Commands", "in alphabetical order")
+        + "".join(lists)
+        + "</section>"
+    )
     return (
         '<!doctype html><html lang="en"><head><meta charset="utf-8">'
         f"<title>{e(title)}</title><style>{css}</style></head><body>"
-        f"<h1>{e(title)}</h1>"
-        f'<p class="meta">Version {e(version)} · generated {now} from source comments'
-        + (f' in <a href="{e(repo_url)}">{e(repo_url)}</a>' if repo_url else "")
-        + "</p>"
-        + reference(commands, errors)
+        + "\n".join(body)
         + "</body></html>"
     )
 
@@ -567,7 +709,7 @@ def main(argv=None):
         from weasyprint import HTML  # imported late so --no-pdf works without it
 
         HTML(
-            string=render_pdf(commands, errors, a.title, version, a.repo_url),
+            string=render_pdf(commands, errors, a.title, version, a.repo_url, name),
             base_url=str(out),
         ).write_pdf(out / a.pdf_name)
     print(

@@ -1,19 +1,30 @@
-/* Additions to style.css (a verbatim copy of p0002-sw-001_kicad-releaser's) for the SCPI reference. */
+/* Additions to style.css (a verbatim copy of p0002-sw-001_kicad-releaser's) for the SCPI reference.
+   Command layout after the R&S SCPI Programmers Manuals, in the M0WUT colours. */
 .toc { margin-left: 1rem; }
-.cmd { border-left: 3px solid #e1970c; padding: 0 0 0 .75rem; margin: 1.25rem 0; }
-.cmd h3 { font-family: Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; padding-top: 0; }
-.cmd p { margin: .35rem 0; }
-code, pre code { background-color: #2a2a2a; color: #eee; border-radius: .25rem; }
-code { padding: .1rem .3rem; }
-.syntax { display: block; background-color: #2a2a2a; padding: .5rem .75rem; margin: .5rem 0; white-space: pre-wrap; overflow-x: auto;
-  font-family: Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; }
-.form { display: inline-block; font: 700 .7rem system-ui, sans-serif; text-transform: uppercase; letter-spacing: .05em; color: #121212;
-  background: #e1970c; padding: .05rem .4rem; border-radius: .25rem; vertical-align: middle; }
-.meta { color: #aaa; font-size: .875rem; }
-table { margin: .5rem 0; }
-td.desc { text-align: left; }
-td code { background-color: transparent; }
-.cmd p { text-align: left; }
-.report h1 { text-align: left; }
-.report td { text-align: left; }
+.cmd { border-top: 3px solid #555; padding-top: .4rem; margin: 1.75rem 0 0 1.5rem; }
+.cmd-head { font-size: 1rem; font-weight: 700; padding-top: 0; margin: 0; overflow-wrap: anywhere; }
+.cmd p { margin: .25rem 0 .75rem; text-align: left; }
+table.fields { margin: .25rem 0; border-collapse: collapse; width: 100%; }
+table.fields th, table.fields td { text-align: left; vertical-align: top; padding: 0 0 .6rem; border: 0; }
+table.fields th { width: 10rem; font-weight: 700; color: #e1970c; }
+table.fields th[colspan] { padding-bottom: .2rem; }
+table.fields td.param { width: 10rem; }
+.type { display: block; color: #aaa; font-size: .875rem; }
+.example { margin-bottom: .6rem; }
+.example:last-child { margin-bottom: 0; }
+.example span { display: block; }
+.ex-cmd, .ex-resp { font-family: Menlo, Monaco, Consolas, "Liberation Mono", "Courier New", monospace; }
+.ex-text { color: #aaa; }
+.source { color: #888; font-size: .75rem; }
+table.errors { margin: .5rem 0; border-collapse: collapse; width: 100%; }
+table.errors th { text-align: left; border-bottom: 3px solid #e1970c; padding: .25rem .5rem; }
+table.errors td { text-align: left; border-bottom: 1px solid #444; padding: .25rem .5rem; vertical-align: top; }
+table.errors td.name { color: #aaa; font-size: .875rem; }
+code { background-color: #2a2a2a; color: #eee; border-radius: .25rem; padding: .1rem .3rem; }
+.report h1, .report td { text-align: left; }
 .report table { margin: .75rem 0; }
+/* style.css paints every table cell (orange th, grey td); the R&S layout wants none. */
+table.fields th, table.fields td, table.fields tr { background: transparent; color: inherit; }
+table.fields th { color: #e1970c; }
+table.errors th { background: transparent; color: #fff; }
+table.errors td { background: transparent; }
