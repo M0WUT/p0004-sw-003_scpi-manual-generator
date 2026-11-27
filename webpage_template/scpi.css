@@ -14,3 +14,6 @@ table { margin: .5rem 0; }
 td.desc { text-align: left; }
 td code { background-color: transparent; }
 .cmd p { text-align: left; }
+.report h1 { text-align: left; }
+.report td { text-align: left; }
+.report table { margin: .75rem 0; }
