@@ -32,7 +32,7 @@ import sys
 from dataclasses import dataclass, field
 from pathlib import Path
 
-SOURCE_SUFFIXES = {".h", ".hpp", ".c", ".cpp"}
+SOURCE_SUFFIXES = {".h", ".hpp", ".c", ".cc", ".cpp"}
 # A block must start its line (so prose that merely mentions the syntax is ignored)
 BLOCK_RE = re.compile(r"^[ \t]*/\*\*\s*@scpi\b(.*?)\*/", re.S | re.M)
 # GTE_ERROR_CODE(NAME, code, SEVERITY, "message") - may span lines, and the message may

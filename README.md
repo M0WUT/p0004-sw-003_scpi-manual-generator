@@ -23,7 +23,7 @@ Folders containing a `.scpi-ignore` file (for example test-only code) are not sc
 
 ## Documenting a command
 
-Put a `/** @scpi ... */` block in any `.h`, `.hpp`, `.c` or `.cpp` file, normally right above the command's registration. Write one `key: value` per line:
+Put a `/** @scpi ... */` block in any `.h`, `.hpp`, `.c`, `.cc` or `.cpp` file, normally right above the command's registration. Write one `key: value` per line:
 
 ```cpp
 /** @scpi
