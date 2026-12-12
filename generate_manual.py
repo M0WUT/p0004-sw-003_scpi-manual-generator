@@ -479,7 +479,13 @@ def render_web(
     commands,
     errors,
     scpi_errors,
-    name, blurb, version, rev, repo_url, pdf_name, report_link=False
+    name,
+    blurb,
+    version,
+    rev,
+    repo_url,
+    pdf_name,
+    report_link=False,
 ):
     """index.html in the same layout and style.css as the PCB repos' pages
     (p0002-sw-001_kicad-releaser)."""
@@ -532,10 +538,37 @@ def render_web(
 """
 
 
-REPORT_NAME = "hardware_tests/REPORT.md"
+# The repo's hardware test report: an HTML page now, Markdown in older commits.
+REPORT_NAMES = ("hardware_tests/REPORT.html", "hardware_tests/REPORT.md")
 REPORT_LI = (
     '\n                <li><a href="report.html">Latest hardware test report</a></li>'
 )
+
+
+def find_report(root):
+    """The repo's hardware test report, or None."""
+    return next((root / n for n in REPORT_NAMES if (root / n).exists()), None)
+
+
+def render_html_report(page, rev, repo_url):
+    """report.html from a report that is already a page in the manual's style: as it
+    is, with the manual's update line and a link back to the manual at the top."""
+    e = html.escape
+    now = datetime.datetime.now().strftime("%d. %m. %Y %H:%M")
+    revlink = (
+        f'<a href="{e(repo_url)}/tree/{e(rev)}">{e(rev)}</a>'
+        if repo_url and rev
+        else e(rev)
+    )
+    bar = (
+        '\n<p style="text-align: right; font-size: .875rem; margin: .75rem 0">'
+        f'Last update: {now}{f" (git revision {revlink})" if rev else ""}'
+        ' &middot; <a href="index.html" style="color: #63b3ed">SCPI manual</a></p>'
+    )
+    anchor = (
+        '<div class="container">' if '<div class="container">' in page else "<body>"
+    )
+    return page.replace(anchor, anchor + bar, 1)
 
 
 def render_report(md_text, name, rev, repo_url):
@@ -804,14 +837,15 @@ def main(argv=None):
     out.mkdir(parents=True, exist_ok=True)
     name, blurb = readme_heading(root)
     rev = git_rev(root)
-    report = root / REPORT_NAME
-    if report.exists():
-        (out / "report.html").write_text(
-            render_report(
-                report.read_text(errors="replace"), name or a.title, rev, a.repo_url
-            ),
-            encoding="utf-8",
+    report = find_report(root)
+    if report:
+        text = report.read_text(errors="replace")
+        page = (
+            render_html_report(text, rev, a.repo_url)
+            if report.suffix == ".html"
+            else render_report(text, name or a.title, rev, a.repo_url)
         )
+        (out / "report.html").write_text(page, encoding="utf-8")
     (out / "index.html").write_text(
         render_web(
             commands,
@@ -823,7 +857,7 @@ def main(argv=None):
             rev,
             a.repo_url,
             a.pdf_name,
-            report_link=report.exists(),
+            report_link=report is not None,
         ),
         encoding="utf-8",
     )
