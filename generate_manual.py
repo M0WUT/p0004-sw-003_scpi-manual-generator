@@ -3,8 +3,9 @@
 files.
 
 The source code is the only source of truth: every command is documented in a
-`/** @scpi ... */` comment next to where it is registered, and every Error Code
-comes from a `GTE_ERROR_CODE(...)` definition. See README.md for the formats.
+`/** @scpi ... */` comment next to where it is registered, every Error Code
+comes from a `GTE_ERROR_CODE(...)` definition, and every SCPI-99 error the firmware
+raises from a `GTE_SCPI_ERROR(...)` definition. See README.md for the formats.
 
 Usage (run from the root of the code repo; every option has a sensible default):
     python3 generate_manual.py [--source DIR ...] [--out build] [--title T] [--version
@@ -42,6 +43,20 @@ ERROR_RE = re.compile(
     r"GTE_ERROR_CODE\(\s*(\w+)\s*,\s*(-?\d+)\s*,\s*(\w+)\s*,"
     r'\s*((?:"(?:[^"\\]|\\.)*"\s*)+)\)'
 )
+# GTE_SCPI_ERROR(NAME, code, "message", "when it happens") - a SCPI-99 error the
+# firmware raises. Same layout rules as GTE_ERROR_CODE.
+SCPI_ERROR_RE = re.compile(
+    r"GTE_SCPI_ERROR\(\s*(\w+)\s*,\s*(-?\d+)\s*,"
+    r'\s*((?:"(?:[^"\\]|\\.)*"\s*)+),'
+    r'\s*((?:"(?:[^"\\]|\\.)*"\s*)+)\)'
+)
+# SCPI-99 Vol 1, 21.8: the class of a standard error, by its hundreds.
+SCPI_CLASSES = {
+    -100: "Command",
+    -200: "Execution",
+    -300: "Device-specific",
+    -400: "Query",
+}
 LITERAL_RE = re.compile(r'"((?:[^"\\]|\\.)*)"')
 SEVERITIES = {
     "WARNING": "WARNING",
@@ -88,6 +103,25 @@ class ErrorCode:
     code: int
     severity: str
     message: str
+
+
+@dataclass
+class ScpiError:
+    file: str
+    name: str
+    code: int
+    message: str
+    when: str
+
+    @property
+    def cls(self) -> str:
+        return SCPI_CLASSES[-((-self.code) // 100 * 100)]
+
+
+def literal(text: str) -> str:
+    """The value of one or more adjacent C string literals."""
+    joined = "".join(LITERAL_RE.findall(text))
+    return bytes(joined, "utf-8").decode("unicode_escape")
 
 
 def parse_block(text: str, file: str, line: int, problems: list) -> Command:
@@ -155,7 +189,7 @@ def parse_block(text: str, file: str, line: int, problems: list) -> Command:
 
 
 def scan(sources):
-    commands, errors, problems = [], [], []
+    commands, errors, scpi_errors, problems = [], [], [], []
     for src in sources:
         root = Path(src)
         # Folders holding a .scpi-ignore file (e.g. test-only code) are skipped, as are
@@ -193,6 +227,23 @@ def scan(sources):
                         bytes(message, "utf-8").decode("unicode_escape"),
                     )
                 )
+            for m in SCPI_ERROR_RE.finditer(text):
+                code = int(m.group(2))
+                if not -499 <= code <= -100:
+                    problems.append(
+                        f"{rel}: {m.group(1)}: SCPI-99 error {code} is not in "
+                        "-100 to -499"
+                    )
+                    continue
+                scpi_errors.append(
+                    ScpiError(
+                        rel,
+                        m.group(1),
+                        code,
+                        literal(m.group(3)),
+                        literal(m.group(4)),
+                    )
+                )
     seen = {}
     for c in commands:
         key = (c.command.upper(), c.form)
@@ -202,24 +253,29 @@ def scan(sources):
                 f"{seen[key]}"
             )
         seen[key] = f"{c.file}:{c.line}"
-    # Negative codes are SCPI-99's.
-    known = {e.code for e in errors} | set(range(-499, 0))
+    # Negative codes are SCPI-99's. Once the sources define the ones they raise
+    # (GTE_SCPI_ERROR), a command may only list those; sources without any (an
+    # Instrument repo, whose Core is a dependency outside --source) may list any.
+    known = {e.code for e in errors}
+    known |= {e.code for e in scpi_errors} if scpi_errors else set(range(-499, 0))
     for c in commands:
         for e in c.errors:
             if e not in known:
+                macro = "GTE_SCPI_ERROR" if e < 0 else "GTE_ERROR_CODE"
                 problems.append(
                     f"{c.file}:{c.line}: {c.command}: error {e} is not defined by "
-                    "any GTE_ERROR_CODE"
+                    f"any {macro}"
                 )
     codes = {}
-    for e in errors:
+    for e in errors + scpi_errors:
         if e.code in codes:
             problems.append(
                 f"{e.file}: error code {e.code} defined twice "
                 f"({codes[e.code]} and {e.name})"
             )
         codes[e.code] = e.name
-    return commands, errors, problems
+    scpi_errors.sort(key=lambda x: -x.code)
+    return commands, errors, scpi_errors, problems
 
 
 def git_rev(repo: Path) -> str:
@@ -362,14 +418,43 @@ def error_table(errors, e=html.escape) -> str:
     return "\n".join(out)
 
 
-def reference(commands, errors, e=html.escape):
+def scpi_error_table(scpi_errors, e=html.escape) -> str:
+    out = [
+        '<table class="errors"><thead><tr><th>Code</th><th>Class</th>'
+        "<th>Message</th><th>When it happens</th></tr></thead><tbody>"
+    ]
+    for x in scpi_errors:
+        out.append(
+            f'<tr id="err-{x.code}"><td>{x.code}</td><td>{e(x.cls)}</td>'
+            f"<td>{e(x.message)}</td><td>{e(x.when)}</td></tr>"
+        )
+    out.append("</tbody></table>")
+    return "\n".join(out)
+
+
+SCPI_ERRORS_INTRO = (
+    "SCPI-99 standard errors the instrument raises. The class sets a bit in the "
+    "Standard Event Status Register: Command errors bit 5, Execution errors bit 4, "
+    "Device-specific errors bit 3, Query errors bit 2. Each entry in the error queue "
+    "may carry extra text after the message, saying what was wrong."
+)
+OWN_ERRORS_INTRO = (
+    "The instrument's own Error Codes, raised as Warnings or Fatal Errors and "
+    "shown on the display. Each Warning raised is also added to the SCPI error "
+    "queue, with any supplementary text after a colon."
+)
+
+
+def reference(commands, errors, scpi_errors, e=html.escape):
     """The command reference for the web page."""
     groups = group_commands(commands)
     by_key = {(c.command.upper(), c.form): c for c in commands}
-    codes = {x.code for x in errors}
+    codes = {x.code for x in errors + scpi_errors}
     out = ['<h2>Contents</h2><ul class="toc">']
     for g, cs in groups.items():
         out.append(f'<li><a href="#{e(slug(g))}">{e(g)}</a> ({len(cs)})</li>')
+    if scpi_errors:
+        out.append('<li><a href="#scpi-errors">SCPI errors</a></li>')
     if errors:
         out.append('<li><a href="#error-codes">Error codes</a></li>')
     out.append("</ul>")
@@ -377,13 +462,24 @@ def reference(commands, errors, e=html.escape):
     for g, cs in groups.items():
         out.append(f'<h2 id="{e(slug(g))}">{e(g)}</h2>')
         out.extend(command_block(c, by_key, codes) for c in cs)
+    if scpi_errors:
+        out.append(
+            f'<h2 id="scpi-errors">SCPI errors</h2><p>{SCPI_ERRORS_INTRO}</p>'
+            + scpi_error_table(scpi_errors)
+        )
     if errors:
-        out.append('<h2 id="error-codes">Error codes</h2>' + error_table(errors))
+        out.append(
+            f'<h2 id="error-codes">Error codes</h2><p>{OWN_ERRORS_INTRO}</p>'
+            + error_table(errors)
+        )
     return "\n".join(out)
 
 
 def render_web(
-    commands, errors, name, blurb, version, rev, repo_url, pdf_name, report_link=False
+    commands,
+    errors,
+    scpi_errors,
+    name, blurb, version, rev, repo_url, pdf_name, report_link=False
 ):
     """index.html in the same layout and style.css as the PCB repos' pages
     (p0002-sw-001_kicad-releaser)."""
@@ -424,7 +520,7 @@ def render_web(
             </ul>
         </div>
 
-{reference(commands, errors)}
+{reference(commands, errors, scpi_errors)}
 
         <div class="w-full mt-16 mb-1 p-2 bg-gray text-center txt-xs rounded">
             Generated by <a href="{me}">p0004-sw-003_scpi-manual-generator</a>
@@ -479,7 +575,7 @@ def render_report(md_text, name, rev, repo_url):
 """
 
 
-def render_pdf(commands, errors, title, version, repo_url, product=""):
+def render_pdf(commands, errors, scpi_errors, title, version, repo_url, product=""):
     """The PDF manual, laid out like an R&S SCPI Programmers Manual: cover,
     contents, numbered chapters with running header and footer, the command
     reference by group, Error Codes, and an alphabetical list of commands."""
@@ -489,13 +585,13 @@ def render_pdf(commands, errors, title, version, repo_url, product=""):
     css = (TEMPLATE / "print.css").read_text()
     groups = group_commands(commands)
     by_key = {(c.command.upper(), c.form): c for c in commands}
-    codes = {x.code for x in errors}
+    codes = {x.code for x in errors + scpi_errors}
 
     chapters = [
         ("ch-conventions", "Conventions"),
         ("ch-reference", "Command Reference"),
     ]
-    if errors:
+    if errors or scpi_errors:
         chapters.append(("ch-errors", "Error Codes"))
     chapters.append(("ch-list", "List of Commands"))
     num = {cid: str(i) for i, (cid, _) in enumerate(chapters, 1)}
@@ -520,11 +616,22 @@ def render_pdf(commands, errors, title, version, repo_url, product=""):
         )
 
     gnum = {g: f'{num["ch-reference"]}.{i}' for i, g in enumerate(groups, 1)}
+    err_sections = []
+    if scpi_errors:
+        err_sections.append(("err-scpi", "SCPI Errors"))
+    if errors:
+        err_sections.append(("err-own", "Instrument Error Codes"))
+    enum = {
+        sid: f'{num.get("ch-errors", "")}.{i}'
+        for i, (sid, _) in enumerate(err_sections, 1)
+    }
     toc = ['<ul class="toc">']
     for cid, text in chapters:
         toc.append(toc_li(1, cid, num[cid], text))
         if cid == "ch-reference":
             toc.extend(toc_li(2, "grp-" + slug(g), gnum[g], g) for g in groups)
+        if cid == "ch-errors":
+            toc.extend(toc_li(2, sid, enum[sid], t) for sid, t in err_sections)
     toc.append("</ul>")
 
     body = [
@@ -554,14 +661,30 @@ def render_pdf(commands, errors, title, version, repo_url, product=""):
         )
         body.extend(command_block(c, by_key, codes) for c in cs)
     body.append("</section>")
-    if errors:
+    if err_sections:
+
+        def h2(sid):
+            t = dict(err_sections)[sid]
+            return f'<h2 id="{sid}"><span class="num">{enum[sid]}</span>{e(t)}</h2>'
+
         body.append(
             '<section class="chapter">'
             + h1("ch-errors", "Error Codes")
-            + "<p>Error Codes are reported in the SCPI error queue (read with "
+            + "<p>Errors are reported in the SCPI error queue (read with "
             "<b>SYSTem:ERRor?</b>). Negative numbers are the SCPI-99 standard "
-            "errors; the instrument's own codes are listed below.</p>"
-            + error_table(errors)
+            "errors; positive numbers are the instrument's own Error Codes.</p>"
+            + (
+                h2("err-scpi")
+                + f"<p>{SCPI_ERRORS_INTRO}</p>"
+                + scpi_error_table(scpi_errors)
+                if scpi_errors
+                else ""
+            )
+            + (
+                h2("err-own") + f"<p>{OWN_ERRORS_INTRO}</p>" + error_table(errors)
+                if errors
+                else ""
+            )
             + "</section>"
         )
     alpha = sorted(commands, key=lambda c: (c.syntax.lstrip("*").upper(), c.form))
@@ -666,7 +789,7 @@ def main(argv=None):
         a.title = default_title(root)
     if not a.repo_url:
         a.repo_url = default_repo_url(root)
-    commands, errors, problems = scan(a.source)
+    commands, errors, scpi_errors, problems = scan(a.source)
     for p in problems:
         print("ERROR:", p, file=sys.stderr)
     if problems:
@@ -693,6 +816,7 @@ def main(argv=None):
         render_web(
             commands,
             errors,
+            scpi_errors,
             name or a.title,
             blurb,
             version,
@@ -709,11 +833,14 @@ def main(argv=None):
         from weasyprint import HTML  # imported late so --no-pdf works without it
 
         HTML(
-            string=render_pdf(commands, errors, a.title, version, a.repo_url, name),
+            string=render_pdf(
+                commands, errors, scpi_errors, a.title, version, a.repo_url, name
+            ),
             base_url=str(out),
         ).write_pdf(out / a.pdf_name)
     print(
-        f'{len(commands)} commands, {len(errors)} error codes -> {out / "index.html"}'
+        f"{len(commands)} commands, {len(errors)} error codes, "
+        f'{len(scpi_errors)} SCPI errors -> {out / "index.html"}'
         + ("" if a.no_pdf else f", {out / a.pdf_name}")
     )
     return 0

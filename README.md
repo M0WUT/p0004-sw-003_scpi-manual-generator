@@ -1,7 +1,7 @@
 # P0004-SW-003 - SCPI Manual Generator
 Automatically generates PDF documentation for supported SCPI commands from comments in header files.
 
-The source code is the only source of truth. Each SCPI command is documented in a structured comment next to where it is registered, and each Error Code comes from its `GTE_ERROR_CODE(...)` definition. None of this text is compiled into the firmware, so it uses no code space.
+The source code is the only source of truth. Each SCPI command is documented in a structured comment next to where it is registered, each Error Code comes from its `GTE_ERROR_CODE(...)` definition, and each SCPI-99 error the firmware raises comes from its `GTE_SCPI_ERROR(...)` definition. None of this text is compiled into the firmware, so it uses no code space.
 
 Used by GTE Core ([p0004-sw-002](https://github.com/M0WUT/p0004-sw-002_claude-firmware)) for the core commands, and by each Instrument repo, in the same format, for its Application commands.
 
@@ -19,7 +19,7 @@ This writes `build/index.html` and `build/scpi-manual.pdf`. Pass `--source` more
 
 Folders containing a `.scpi-ignore` file (for example test-only code) are not scanned, nor are dot-folders.
 
-**The generator fails (non-zero exit) on any malformed block, duplicate command, duplicate Error Code, or reference to an Error Code that isn't defined**, so mistakes break the CI build rather than producing a wrong manual.
+**The generator fails (non-zero exit) on any malformed block, duplicate command, duplicate Error Code, or reference to an Error Code or SCPI error that isn't defined**, so mistakes break the CI build rather than producing a wrong manual.
 
 ## Documenting a command
 
@@ -50,7 +50,7 @@ Put a `/** @scpi ... */` block in any `.h`, `.hpp`, `.c`, `.cc` or `.cpp` file, 
 | `details` | no | More text; continuation lines without a `key:` are appended here. |
 | `param` | repeatable | `name \| type \| description` |
 | `response` | queries only | What a query returns. |
-| `errors` | no | Comma-separated Error Codes. Negative codes are SCPI-99's; positive codes must be defined by a `GTE_ERROR_CODE`. |
+| `errors` | no | Comma-separated Error Codes. Negative codes are SCPI-99's and must be defined by a `GTE_SCPI_ERROR` (any -100 to -499 is accepted if the sources define none, as in an Instrument repo); positive codes must be defined by a `GTE_ERROR_CODE`. |
 | `group` | no (default `General`) | Section heading in the manual. |
 | `example` | repeatable | A worked example with real values: `command \| explanation`, or for a query (the command contains `?`) `query \| response \| explanation`. The explanation says what is being set, or what the response means. |
 
@@ -63,6 +63,17 @@ GTE_ERROR_CODE(kEepromCrcFailed, 101, kWarning, "CRC EEPROM read failed");
 ```
 
 The arguments are name, code, severity (`kWarning`/`kFatal`, or `WARNING`/`FATAL`), and default message. The firmware defines the macro; the generator only reads these lines. A definition may span lines, and the message may be split into adjacent string literals (as clang-format wraps long ones). Codes are 100 × (ServiceId + 1) + n, with 0 = "No error" and 1–99 for Helpers.
+
+## Defining a SCPI error
+
+Each SCPI-99 standard error the firmware raises is defined once, with the text the manual gives for when it happens:
+
+```cpp
+GTE_SCPI_ERROR(kUndefinedHeader, -113, "Undefined header",
+               "The command header is not one the instrument knows.")
+```
+
+The arguments are name, code (-100 to -499), the standard message, and when it happens. The firmware defines the macro (and drops the last argument, so it uses no code space); the generator only reads these lines, with the same layout rules as `GTE_ERROR_CODE`. The manual lists them in a "SCPI errors" table, with the class (Command, Execution, Device-specific or Query) taken from the code.
 
 ## Styling
 
