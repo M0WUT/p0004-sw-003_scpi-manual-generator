@@ -54,6 +54,12 @@ Put a `/** @scpi ... */` block in any `.h`, `.hpp`, `.c`, `.cc` or `.cpp` file, 
 | `group` | no (default `General`) | Section heading in the manual. |
 | `example` | repeatable | A worked example with real values: `command \| explanation`, or for a query (the command contains `?`) `query \| response \| explanation`. The explanation says what is being set, or what the response means. |
 
+### The `APPLication` root
+
+Every Instrument has exactly one Application Service, and **all of its SCPI commands sit under `APPLication:`** (short form `APPL`), the same keyword GTE Core uses for the Application in `SYSTem:GTE:APPLication:…`. For example: `APPLication:GNSS:FIX`, `APPLication:FETCh#:FREQuency`. The root is reserved for that: GTE Core never uses it.
+
+The generator enforces this. Sources that define `GTE_SCPI_ERROR`s are GTE Core, where any command under `APPL…` fails the run. Sources without any are an Instrument repo, where every command must start with exactly `APPLication:`, and anything else (including IEEE 488.2 `*` commands, which are Core's) fails the run.
+
 ## Defining an Error Code
 
 In a Service's (or Helper's) error header:

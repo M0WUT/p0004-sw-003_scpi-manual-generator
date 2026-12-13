@@ -77,6 +77,9 @@ SINGLE_KEYS = {
 }
 MULTI_KEYS = {"param", "errors", "example"}
 FORMS = {"set", "query", "event"}
+# Every Instrument's Application Service keeps all of its SCPI commands under this
+# root, the same keyword GTE Core uses for the Application in SYSTem:GTE:APPLication.
+APP_ROOT = "APPLication"
 
 
 @dataclass
@@ -253,6 +256,21 @@ def scan(sources):
                 f"{seen[key]}"
             )
         seen[key] = f"{c.file}:{c.line}"
+    # The APPLication root belongs to the Instrument's one Application Service. GTE
+    # Core (the sources that define the SCPI-99 errors, GTE_SCPI_ERROR) must not use
+    # it; an Instrument repo (no GTE_SCPI_ERROR) must put every command under it.
+    for c in commands:
+        under_app = c.command.startswith(APP_ROOT + ":")
+        if scpi_errors and c.command.split(":")[0].upper().startswith("APPL"):
+            problems.append(
+                f"{c.file}:{c.line}: {c.command}: the {APP_ROOT} root is reserved "
+                "for an Instrument's Application commands"
+            )
+        elif not scpi_errors and not under_app:
+            problems.append(
+                f"{c.file}:{c.line}: {c.command}: an Application's commands must "
+                f"all be under {APP_ROOT}: (spelled exactly so, short form APPL)"
+            )
     # Negative codes are SCPI-99's. Once the sources define the ones they raise
     # (GTE_SCPI_ERROR), a command may only list those; sources without any (an
     # Instrument repo, whose Core is a dependency outside --source) may list any.
